@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use super::names::{
-    Agent, Name, Sign, AGENTS, CHAINS, CONVERSATION, LONGEST_NAME, MCP_CALLS, MODEL_CALLS,
-    NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT, OPERATION, OPERATIONS, REPEATED_CALLS, STARTS_SUBAGENT,
-    TOOL_CALLS, TRACE_OF_SUBAGENT,
+    Agent, Name, Sign, AGENTS, AGENT_NAME, CHAINS, CONVERSATION, LONGEST_NAME, MCP_CALLS,
+    MODEL_CALLS, NO_TOOLS, NO_TOOL_CALLS, OF_SUBAGENT, OPERATION, OPERATIONS, REPEATED_CALLS,
+    STARTS_SUBAGENT, TOOL_CALLS, TRACE_OF_SUBAGENT,
 };
 use super::span::Span;
 use crate::trace::TraceError;
@@ -141,6 +141,8 @@ impl Call<'_> {
         ids.is_some_and(|(outer, id)| outer == id)
             || match self.repeats {
                 Repeats::Always => true,
+                // A model can have chosen the tool in which it was asked.
+                _ if outer.starts_subagent => false,
                 Repeats::IfSameTool => {
                     tools.is_some_and(|(outer, tool)| is_tool_over_mcp(outer, tool))
                 }
@@ -403,7 +405,8 @@ fn runs_in(
 
 /// Whether these are the agents of a crew whose own span was never written, so that all of them
 /// stand right below the same lost span. If that one is of another program, or if the agents name
-/// different conversations, each of them is a run that something else started.
+/// different conversations, each of them is a run that something else started. So is an agent that
+/// is there several times, unless all of it was one conversation.
 fn are_of_lost_crew(runs: &[Run], spans: &[Span], parents: &[Parent]) -> bool {
     let lost_parent = |run: &Run| {
         let agent = run.agent?;
@@ -411,14 +414,19 @@ fn are_of_lost_crew(runs: &[Run], spans: &[Span], parents: &[Parent]) -> bool {
         let parent = spans[agent].parent;
         parent.filter(|_| is_lost && !spans[agent].has_remote_parent)
     };
+    let around: HashSet<Option<u64>> = runs.iter().map(lost_parent).collect();
+    if runs.len() < 2 || around.len() > 1 || around.contains(&None) {
+        return false;
+    }
+    let name = |run: &Run| Some(spans[run.agent?].first(AGENT_NAME)?.1);
     let conversation = |run: &Run| {
         let mut spans = run.spans.iter().map(|at| &spans[*at]);
         spans.find_map(|span| Some(span.first(CONVERSATION)?.1))
     };
-    let around: HashSet<Option<u64>> = runs.iter().map(lost_parent).collect();
-    let have_one_parent = runs.len() > 1 && around.len() == 1 && !around.contains(&None);
-    let conversations = || HashSet::<&str>::from_iter(runs.iter().filter_map(conversation));
-    have_one_parent && conversations().len() < 2
+    let names: HashSet<Option<&str>> = runs.iter().map(name).collect();
+    let conversations: HashSet<Option<&str>> = runs.iter().map(conversation).collect();
+    let have_one_conversation = !conversations.contains(&None);
+    conversations.iter().flatten().count() < 2 && (have_one_conversation || names.len() > 1)
 }
 
 /// The runs of these agents. If there are none, everything in the trace is one run.

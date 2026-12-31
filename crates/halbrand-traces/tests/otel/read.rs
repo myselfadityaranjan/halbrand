@@ -712,7 +712,8 @@ fn a_trace_with_only_the_calls_that_a_server_of_mcp_saw_is_no_run() {
     let crew = [(11, 21), (12, 22)].map(|(helper, below)| {
         let of_server = with(of_server[0].clone(), "parentSpanId", id(helper));
         let of_server = with(of_server, "spanId", id(below));
-        [in_trace(agent(helper, 1, (0, 9)), 2), of_server]
+        let name = format!("helper {helper}");
+        [in_trace(named(helper, 1, (0, 9), &name), 2), of_server]
     });
     assert_eq!(steps_of(&only(&export(&crew.concat()))).len(), 2);
     // A client, or a server of something else, does the work of the agent.
@@ -958,6 +959,17 @@ fn a_call_in_which_a_model_chose_other_calls_starts_a_sub_agent() {
         tool(6, 5),
     ];
     assert_eq!(found(&graph), own("1 t2 2 t90", 1));
+    // A model can choose the tool that started it, so another library saw no call once more.
+    let same = |more: Value| {
+        let inner = call(4, 2, (4, 4), "t2", more);
+        let helper = [model(3, 2), inner, tool(5, 2)];
+        let own = export(&[agent(1, 0, (0, 99)), tool(2, 1)]);
+        let trace = only(&[own, written_by("x", &helper)].join("\n"));
+        assert_eq!(steps_of(&trace), ["1 t2"]);
+        spans_of(&trace).calls_of_subagents
+    };
+    assert_eq!(same(json!({})), 2);
+    assert_eq!(same(json!({"mcp.method.name": "tools/call"})), 2);
     // Nobody knows what chose a call below a lost span.
     let lost = only(&export(&[tool(1, 0), model(2, 1), tool(4, 3)]));
     assert_eq!(steps_of(&lost), ["1 t1", "2 t4"]);
@@ -1437,7 +1449,7 @@ fn a_lost_span_changes_only_what_stands_below_it() {
     let two = [
         agent(2, 1, (0, 50)),
         tool(3, 2),
-        agent(4, 1, (51, 99)),
+        helper(4, 1),
         tool(5, 4),
         tool(6, 71),
     ];
@@ -1518,11 +1530,12 @@ fn agents_below_a_lost_span_are_one_run_unless_something_else_started_them() {
         let fields = json!({"gen_ai.operation.name": "chat", name: conversation});
         span(parent + 10, parent, "chat", (parent, parent), fields)
     };
-    let below = |parent, talks: &[Value]| {
+    let of = |parent, name: &str, talks: &[Value]| {
         let of_first = [agent(2, parent, (0, 50)), tool(3, 2)];
-        let of_second = [agent(4, parent, (51, 99)), tool(5, 4)];
+        let of_second = [named(4, parent, (51, 99), name), tool(5, 4)];
         [&of_first, &of_second, talks].concat()
     };
+    let below = |parent, talks: &[Value]| of(parent, "tester", talks);
     let id = "gen_ai.conversation.id";
     assert_eq!(steps(&below(71, &[])), one);
     assert_eq!(steps(&below(71, &[chat(2, id, "x")])), one);
@@ -1530,6 +1543,13 @@ fn agents_below_a_lost_span_are_one_run_unless_something_else_started_them() {
     assert_eq!(steps(&below(71, &same)), one);
     let different = [chat(2, id, "x"), chat(4, id, "y")];
     assert_eq!(steps(&below(71, &different)), two);
+    // The same agent is more likely there once more than twice in a crew. In one conversation, it
+    // goes on.
+    let again = |talks: &[Value]| steps(&of(71, "coder", talks));
+    assert_eq!(again(&[]), two);
+    assert_eq!(again(&[chat(2, id, "x")]), two);
+    assert_eq!(again(&same), one);
+    assert_eq!(again(&different), two);
     // The same if what stands around them is there, or if the trace started somewhere else.
     let root = span(1, 0, "GET /", (0, 99), json!({}));
     assert_eq!(steps(&below(1, slice::from_ref(&root))), two);
@@ -1867,7 +1887,8 @@ fn a_trace_without_a_call_is_a_failed_run_if_an_agent_can_have_made_it() {
         assert_eq!(count(&[below]), 2, "{name} {fields}");
     }
     // So can agents be whose crew was lost, and they are one run.
-    assert_eq!(count(&[agent(2, 9, (1, 2)), agent(3, 9, (1, 2))]), 2);
+    let crew = [agent(2, 9, (1, 2)), named(3, 9, (1, 2), "tester")];
+    assert_eq!(count(&crew), 2);
     // These say nothing about an agent. A program that asks a model without a span around it would
     // not write one around the calls of its tools either.
     for fields in [
@@ -2199,6 +2220,8 @@ fn the_docs_name_every_program_with_the_version_that_was_read() {
 struct Step {
     parent: Option<usize>,
     kind: Kind,
+    /// Whether it has the other name, if it is an agent.
+    is_tester: bool,
     is_lost: bool,
     start: u64,
     lasts: u64,
@@ -2227,11 +2250,13 @@ fn step(before: usize) -> impl Strategy<Value = Step> {
     let kinds = kinds.map(|(weight, kind)| (weight, Just(kind)));
     let kind = prop::strategy::Union::new_weighted(kinds.to_vec());
     let parent = prop::option::weighted(0.8, any::<prop::sample::Index>());
+    let is_tester = any::<bool>();
     let is_lost = prop::bool::weighted(0.15);
-    (parent, kind, is_lost, 0..20_u64, 0..4_u64).prop_map(
-        move |(parent, kind, is_lost, start, lasts)| Step {
+    (parent, kind, is_tester, is_lost, 0..20_u64, 0..4_u64).prop_map(
+        move |(parent, kind, is_tester, is_lost, start, lasts)| Step {
             parent: parent.filter(|_| before > 0).map(|at| at.index(before)),
             kind,
+            is_tester,
             is_lost,
             start,
             lasts,
@@ -2377,12 +2402,14 @@ impl Reference {
         }
     }
 
-    /// Whether these are several agents right below the same lost span, and nothing says that
+    /// Whether these are different agents right below the same lost span, and nothing says that
     /// anything stood around it.
     fn are_of_lost(&self, agents: &[Option<usize>]) -> bool {
         let parent = |agent: &Option<usize>| agent.and_then(|at| self.steps[at].parent);
         let of_first = parent(&agents[0]);
-        agents.len() > 1
+        let agent = |at: usize| Some(self.steps[at].is_tester).filter(|_| self.is(at, Kind::Agent));
+        let names = agents.iter().flatten().map(|at| agent(*at));
+        names.collect::<BTreeSet<_>>().len() > 1
             && self.roots().len() != 1
             && of_first.is_some_and(|parent| self.steps[parent].is_lost)
             && agents.iter().all(|agent| parent(agent) == of_first)
@@ -2459,6 +2486,7 @@ proptest! {
             let parent = step.parent.map_or(0, |parent| parent as u64 + 1);
             let times = (step.start, step.start + step.lasts);
             match step.kind {
+                Kind::Agent if step.is_tester => named(id, parent, times, "tester"),
                 Kind::Agent => agent(id, parent, times),
                 Kind::Runner => {
                     let fields = json!({"gen_ai.operation.name": "invoke_workflow"});
