@@ -344,8 +344,8 @@ pub(crate) fn is_own_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::sync::Mutex;
-    use std::thread;
+    use std::process::Command;
+    use std::{env, thread};
 
     use halbrand_anor::sha256_hex;
     use peak_alloc::PeakAlloc;
@@ -366,10 +366,27 @@ mod tests {
     #[global_allocator]
     static MEMORY: PeakAlloc = PeakAlloc;
 
-    /// The most memory that this needs, if nothing else measures at the same time.
+    /// Runs a test in a process of its own, where no other test needs memory at the same time.
+    /// `false` if this is that process.
+    fn passed_alone(test: &str) -> bool {
+        const IS_ALONE: &str = "HALBRAND_TEST_IS_ALONE";
+        if env::var_os(IS_ALONE).is_some() {
+            return false;
+        }
+        let mut program = Command::new(env::current_exe().unwrap());
+        let program = program.args(["--exact", test]).env(IS_ALONE, "1");
+        let done = program.output().unwrap();
+        let said = String::from_utf8_lossy(&done.stdout);
+        // If no test has this name, the program succeeds too.
+        assert!(
+            done.status.success() && said.contains(" 1 passed"),
+            "{said}"
+        );
+        true
+    }
+
+    /// The most memory that this needs, if nothing else runs in this process.
     fn peak_of(read: impl FnOnce()) -> u64 {
-        static MEASURED: Mutex<()> = Mutex::new(());
-        let _alone = MEASURED.lock();
         let before = MEMORY.current_usage();
         MEMORY.reset_peak_usage();
         read();
@@ -507,6 +524,9 @@ mod tests {
     /// The values of these need up to 300 times more memory than their text.
     #[test]
     fn several_threads_need_no_more_memory_than_the_room_has() {
+        if passed_alone("read::tests::several_threads_need_no_more_memory_than_the_room_has") {
+            return;
+        }
         let room = Room::new(16 << 20);
         let size = 8 * room.largest;
         for line in ["{\"a\":0}\n", "{\"role\":\"user\"}\n", "[[]]\n", "0\n"] {
@@ -527,6 +547,10 @@ mod tests {
 
     #[test]
     fn a_large_text_that_is_damaged_needs_no_memory_for_its_values() {
+        if passed_alone("read::tests::a_large_text_that_is_damaged_needs_no_memory_for_its_values")
+        {
+            return;
+        }
         let numbers = "0,".repeat(9 << 20);
         let cut = format!("[{numbers}");
         let of_text = peak_of(|| assert_eq!(parse_json(&cut), None));
