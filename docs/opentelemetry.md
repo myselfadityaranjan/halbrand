@@ -8,7 +8,7 @@ We never tried this import on a file from a real run, from any program. We wrote
 
 ## Record the traces
 
-Halbrand reads OTLP JSON, with one object in the file or one on each line. The collector of OpenTelemetry writes such files with this configuration:
+Halbrand reads OTLP JSON, with one object in the file or one on each line. The collector of OpenTelemetry writes such a file with this configuration. Change its `path` for each task and each agent:
 
 ```yaml title="collector.yaml"
 receivers:
@@ -26,7 +26,7 @@ service:
       exporters: [file]
 ```
 
-These files end in `.jsonl`, so the import needs a layout:
+The files end in `.jsonl`, so the import needs a layout:
 
 <!-- not run: the traces come from your own program. tests/test_import_docs.py tries the layout -->
 ```sh
@@ -35,7 +35,7 @@ halbrand import traces --layout "{harness}/{agent}/{task}.jsonl" --out study.hb
 
 Halbrand uses a run only if its spans show which calls the agent made. So take care of these points before you run all tasks:
 
-- **Write a file for each task of each agent.** The path has to name the harness, the agent and the task, because the file does not say which of its many names are these. If a file has several runs, they count as repeats of its task, and the import warns.
+- **Write a file for each task of each agent.** The path has to name the harness, the agent and the task, because the file does not say which of the names in it these are. If a file has several runs, they count as repeats of its task, and the import warns.
 - **Give each run a trace of its own**, with the span of its agent around everything. That is a span with the operation `invoke_agent`, or what your program writes instead. If several runs without such a span share a trace, name the conversation of each run in `gen_ai.conversation.id`, on its first span.
 - **Record the arguments of the calls.** Many programs do this only if a setting says so, as [the table below](#programs-that-halbrand-knows) shows. Without arguments, a call of a shell does not say what the agent did, and the import asks you what the tool does. Arguments that were cut, hidden or stored elsewhere count as missing.
 - **Export all spans of a trace**, also those that say nothing about an agent, such as HTTP requests. Do not filter them or keep only a sample. Any missing span could have been a call.
