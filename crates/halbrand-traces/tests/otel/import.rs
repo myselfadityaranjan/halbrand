@@ -3,11 +3,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 
 use halbrand_traces::{
-    describe, plan_study, read_folder, read_folder_until, Found, Import, ImportError, ToolMap,
-    CUTOFFS,
+    describe, plan_study, read_folder, Found, Import, ImportError, ToolMap, CUTOFFS,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -245,6 +243,50 @@ fn parts_of_an_export_without_a_run_are_unreadable() {
 }
 
 #[test]
+fn a_packed_part_of_an_export_is_named() {
+    for packed in ["1", "2"] {
+        let root = TempDir::new().unwrap();
+        for name in ["h/a/t/1.jsonl", "h/a/t/2.jsonl", "h/b/t/1.jsonl"] {
+            write(&root, name, export(&run(1)));
+        }
+        let packed = format!("h/a/t/{packed}.jsonl");
+        write(&root, &packed, b"\x1F\x8B\x08");
+        let found = read(root.path(), BY_FOLDER).unwrap();
+        assert_eq!(found.runs.len(), 2);
+        assert_eq!(
+            found.runs[0].trace.as_ref().unwrap_err(),
+            &format!("its part {packed} cannot be read: it is packed. Unpack it first")
+        );
+    }
+}
+
+#[test]
+fn a_part_with_a_damaged_start_is_named_beside_the_second_run() {
+    let good = export(&run(1));
+    for (first, second, damaged, reason) in [
+        (&good[4..], &good[..], "1", "not valid JSON"),
+        (&good, &good[4..], "2", "not valid JSON"),
+        (
+            &good,
+            &format!("some text\n{good}"),
+            "2",
+            "line 1 is not valid JSON",
+        ),
+    ] {
+        let root = TempDir::new().unwrap();
+        write(&root, "h/a/t/1.jsonl", first);
+        write(&root, "h/a/t/2.jsonl", second);
+        let refused = problem(&root, BY_FOLDER);
+        let expected = format!(
+            "h/a/t/2.jsonl is the second. If they are repeats, say with {{run}} in the layout \
+             where the path numbers them. But h/a/t/{damaged}.jsonl cannot be read, so it may be \
+             no run of its own: {reason}"
+        );
+        assert!(refused.ends_with(&expected), "{refused}");
+    }
+}
+
+#[test]
 fn a_part_can_be_a_list_or_text_in_utf_16() {
     let root = TempDir::new().unwrap();
     let spans = run(3);
@@ -375,17 +417,6 @@ fn exports_outside_the_layout_are_named_if_they_can_hold_runs() {
         Vec::from_iter(damaged),
         ["console.json", "idle.jsonl", "server.jsonl"]
     );
-}
-
-#[test]
-fn an_import_can_be_stopped_while_exports_are_joined() {
-    let root = TempDir::new().unwrap();
-    write(&root, "h/a/t/1.jsonl", export(&run(1)));
-    write(&root, "h/a/t/2.jsonl", export(&run(1)));
-    let layout = BY_FOLDER.parse().unwrap();
-    let stop = AtomicBool::new(true);
-    let found = read_folder_until(root.path(), &layout, &ToolMap::default(), &stop);
-    assert_eq!(found, Err(ImportError::Stopped));
 }
 
 #[test]

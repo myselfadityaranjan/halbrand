@@ -114,7 +114,7 @@ pub enum ImportError {
         agent: String,
         task: String,
         file: String,
-        advice: &'static str,
+        advice: String,
     },
     #[error(
         "the {what} '{one}' and '{other}' differ only in capital letters or spaces. Give them the \
@@ -267,13 +267,23 @@ impl Run {
         [harness, agent, group, task, repeat]
     }
 
-    fn is_second(&self, advice: &'static str) -> ImportError {
+    /// Why this run cannot be in a study with these others, one of which has the same names.
+    fn is_second(&self, others: &[Self], advice: &str) -> ImportError {
+        let first = others.iter().find(|run| run.key() == self.key());
+        let mut both = first.into_iter().chain([self]);
+        let unread = both.find_map(|run| match &run.trace {
+            Err(reason) if run.content_sha256.is_none() => Some(format!(
+                ". But {} cannot be read, so it may be no run of its own: {reason}",
+                run.file
+            )),
+            _ => None,
+        });
         ImportError::TwoRuns {
             harness: self.harness.clone(),
             agent: self.agent.clone(),
             task: self.task.clone(),
             file: self.file.clone(),
-            advice,
+            advice: format!("{advice}{}", unread.unwrap_or_default()),
         }
     }
 }
@@ -622,8 +632,9 @@ fn parts_of_export(
     files.retain(|file| {
         let look = sources[*file].look();
         has_export |= look == Look::Export;
-        // An empty file can be the next part, and one that cannot be opened must not go unnoticed.
-        matches!(look, Look::Export | Look::Nothing)
+        // An empty file can be the next part. One that is packed or cannot be opened must not go
+        // unnoticed.
+        matches!(look, Look::Export | Look::Nothing | Look::Packed)
     });
     (has_export && files.len() > 1).then(|| files.into_iter().cloned().collect())
 }
@@ -719,7 +730,7 @@ fn read_harbor(
     let mut own = read_sources(folder, &sources, None, tools, stop)?;
     let trials: HashSet<_> = found.runs.iter().map(Run::key).collect();
     if let Some(run) = own.runs.iter().find(|run| trials.contains(&run.key())) {
-        return Err(run.is_second(IN_LINES));
+        return Err(run.is_second(&found.runs, IN_LINES));
     }
     found.runs.append(&mut own.runs);
     found.linked.append(&mut own.linked);
@@ -821,7 +832,7 @@ fn read_sources(
         }
         for run in runs {
             if !seen.insert(run.key().map(|name| name.map(str::to_owned))) {
-                return Err(run.is_second(advice));
+                return Err(run.is_second(&found.runs, advice));
             }
             found.runs.push(run);
         }
@@ -962,5 +973,37 @@ fn none_readable(folder: String, runs: &[Run]) -> ImportError {
         traces: runs.len(),
         count,
         reason,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::atomic::AtomicBool;
+
+    use tempfile::TempDir;
+
+    use super::{join_exports, Layout, Source};
+
+    #[test]
+    fn no_export_is_joined_after_a_stop() {
+        let folder = TempDir::new().unwrap();
+        let names = ["h/a/t/1.jsonl", "h/a/t/2.jsonl"];
+        let sources = || {
+            let files = names.iter().enumerate().map(|(number, name)| {
+                let path = folder.path().join(number.to_string());
+                fs::write(&path, "{\"resourceSpans\": []}").unwrap();
+                ((*name).to_owned(), Source::File(Ok(path)))
+            });
+            files.collect()
+        };
+        let Ok(Layout::Paths(pattern)) = "{harness}/{agent}/{task}/*.jsonl".parse() else {
+            panic!("this is a pattern");
+        };
+        for (is_stopped, left) in [(false, &names[..1]), (true, &names)] {
+            let mut sources = sources();
+            join_exports(&mut sources, &pattern, &AtomicBool::new(is_stopped));
+            assert_eq!(Vec::from_iter(sources.keys()), left, "{is_stopped}");
+        }
     }
 }
