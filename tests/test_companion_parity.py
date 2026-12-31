@@ -7,12 +7,12 @@ from collections import defaultdict
 import pytest
 
 import halbrand as hb
-from halbrand.hollin import (
+from halbrand.continuity import (
     ContinuityComparison,
     evaluate_continuity_cohort,
     select_continuity_threshold,
 )
-from halbrand.niniel import (
+from halbrand.demo import (
     companion_agent_cohort,
     companion_continuity_cohort,
     east_west_panel,

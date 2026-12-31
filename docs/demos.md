@@ -115,7 +115,7 @@ A seed is any whole number from 0 on. Without `--seed` it is 111. Nothing in `co
 
 ## From Python and Rust
 
-`hb.Study.synthetic("demo.hb", preset="harness")` writes a study in Python. In Python, the third preset is called `nine_agents`. The functions in `halbrand.niniel` return the same studies as tables, so that you can change them and write them with `hb.RunBundle`:
+`hb.Study.synthetic("demo.hb", preset="harness")` writes a study in Python. In Python, the third preset is called `nine_agents`. The functions in `halbrand.demo` return the same studies as tables, so that you can change them and write them with `hb.RunBundle`:
 
 | Function | What it returns |
 | --- | --- |
@@ -126,4 +126,4 @@ A seed is any whole number from 0 on. Without `--seed` it is 111. Nothing in `co
 | `east_west_panel` | The 12 runs of the example in [the audit](feasibility.md) |
 | `companion_continuity_cohort` | Distances between people, for [continuity of a user](continuity.md) |
 
-`write_harness_traces` writes the folder of traces. `help(halbrand.niniel)` lists the arguments. In Rust, the same studies are in `halbrand::demo`.
+`write_harness_traces` writes the folder of traces. `help(halbrand.demo)` lists the arguments. In Rust, the same studies are in `halbrand::demo`.

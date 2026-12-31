@@ -1,4 +1,4 @@
-"""End-to-end tests for the 5-line `hb.Study` SDK, `niniel` presets, `compare_runs`, and CLI."""
+"""End-to-end tests for the 5-line `hb.Study` SDK, made-up studies, `compare_runs`, and CLI."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import halbrand as hb
 from halbrand.cli import main as cli_main
-from halbrand.niniel import experiment_preset, grey_havens_archive
+from halbrand.demo import experiment_preset, grey_havens_archive
 
 
 def test_five_line_study_api_on_nine_agent_benchmark(tmp_path: Path) -> None:

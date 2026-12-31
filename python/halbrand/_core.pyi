@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from os import PathLike
 from typing import Any, final
 
-from halbrand.hollin.continuity import (
+from halbrand.continuity import (
     ContinuityComparison,
     EnrolledReference,
     RobustContinuityComparator,

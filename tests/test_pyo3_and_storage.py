@@ -24,7 +24,7 @@ outside_candidate_test = true
 
 
 def test_core_bridge_frontier_and_parallel_replay() -> None:
-    assert hb.core_version()
+    assert hb.__version__
 
     trials = [
         {

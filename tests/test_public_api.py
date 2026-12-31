@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import doctest
+import inspect
 import json
 import re
 import signal
@@ -18,7 +19,8 @@ from typing import Any, Literal, get_args, get_origin, get_type_hints, is_typedd
 import pytest
 
 import halbrand as hb
-from halbrand import _core, cli, reports
+from halbrand import _bridge, _core, cli, reports
+from halbrand._bridge import replay_bounded_queue, verify_bundle_compatibility
 from study_factory import event, make_study, trial
 
 ROOT = Path(__file__).parent.parent
@@ -41,27 +43,21 @@ PUBLIC = {
     "WithdrawnError",
     "WrongTypeError",
     "analyze_coverage",
-    "apply_withdrawal",
     "assign_grouped_splits",
     "brier_calibration",
     "clopper_pearson_ci",
     "compute_frontier",
-    "core_version",
     "descriptor_for_view",
     "empirical_ceiling",
-    "ensure_record_permitted",
     "extract_features",
     "grouped_bootstrap_ci",
     "grouped_interval",
     "parse_study_toml",
     "profile_threshold_gap",
     "replay_and_extract_batch",
-    "replay_bounded_queue",
-    "sha256_hex",
     "to_server_clock",
     "validate_assignments",
     "validate_labels",
-    "verify_bundle_compatibility",
     "verify_disjoint_splits",
     "zero_budget_intersection",
     "zero_error_upper_bound",
@@ -71,6 +67,28 @@ PUBLIC = {
 def test_no_public_name_appears_or_goes_away_by_accident() -> None:
     assert set(hb.__all__) == PUBLIC and len(hb.__all__) == len(PUBLIC)
     assert all(hasattr(hb, name) for name in PUBLIC)
+
+
+def test_users_do_not_meet_the_names_of_the_crates() -> None:
+    """Only the page for those who want to change Halbrand explains them."""
+    kinds = ("docs/*.md", "examples/*", "studies/**/*.py", "studies/**/*.md", "python/**/*.py*")
+    pages = [
+        ROOT / "README.md",
+        ROOT / "KNOWN_ISSUES.md",
+        ROOT / "packages/halbrand-browser/README.md",
+    ]
+    pages += [page for kind in kinds for page in ROOT.glob(kind) if page.is_file()]
+    inner = re.compile(r"\b(anor|estel|gil|hollin|ithil|niniel|silvertine|westfold)\b")
+    found = {page.name for page in pages if inner.search(page.read_text("utf-8"))}
+    assert found == {"how-it-is-built.md"}
+
+
+def test_the_page_lists_the_single_calculations() -> None:
+    page = (ROOT / "docs/python.md").read_text("utf-8")
+    table = page.split("\n## Single calculations\n")[1].split("\n## ")[0]
+    listed = re.findall(r"^\| `(\w+)` \|", table, re.M)
+    calculations = [name for name in PUBLIC if inspect.getmodule(getattr(hb, name)) is _bridge]
+    assert sorted(listed) == sorted(calculations)
 
 
 def trace(*replies: str) -> str:
@@ -393,7 +411,7 @@ def test_a_bug_in_the_core_is_an_ordinary_exception(capfd: pytest.CaptureFixture
 @pytest.mark.parametrize(
     ("call", "message"),
     [
-        (lambda: hb.replay_bounded_queue("t", [], -1, 5), "capacity is a whole number from 0 to"),
+        (lambda: replay_bounded_queue("t", [], -1, 5), "capacity is a whole number from 0 to"),
         (lambda: hb.zero_error_upper_bound(-1), "n is a whole number from 0 to"),
         (lambda: hb.clopper_pearson_ci(-1, 5), "k is a whole number from 0 to"),
         (lambda: hb.grouped_interval([(-1, 5)]), "successes is a whole number from 0 to"),
@@ -556,7 +574,7 @@ def test_a_model_that_does_not_fit_says_what_it_expected() -> None:
         "supported_profiles": ["event_stream"],
     }
     with pytest.raises(hb.HalbrandError, match="'cutoff_ms': expected '800', found '400'"):
-        hb.verify_bundle_compatibility(model, {**model, "cutoff_ms": 400})
+        verify_bundle_compatibility(model, {**model, "cutoff_ms": 400})
 
 
 def test_each_kind_of_weak_label_needs_its_own_permission(tmp_path: Path) -> None:

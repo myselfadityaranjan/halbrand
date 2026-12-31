@@ -19,7 +19,7 @@ def test_every_package_has_the_same_version() -> None:
         python["project"]["version"],
         rust["workspace"]["package"]["version"],
         json.loads(browser.read_text(encoding="utf-8"))["version"],
-    } == {hb.core_version()}
+    } == {hb.__version__}
 
 
 def test_every_package_and_page_says_the_same_about_halbrand() -> None:

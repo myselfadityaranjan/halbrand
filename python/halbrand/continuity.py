@@ -1,8 +1,7 @@
 """Experimental: is a later session consistent with one enrolled profile?
 
 The scales come from other people. A profile is built from earlier sessions of one person, and is
-compared with one later probe at a time. Comparisons without a result stay in the report. The Rust
-crate `halbrand-hollin` does the work.
+compared with one later probe at a time. Comparisons without a result stay in the report.
 """
 
 from __future__ import annotations
@@ -14,6 +13,14 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from halbrand import _core
+
+__all__ = [
+    "ContinuityComparison",
+    "EnrolledReference",
+    "RobustContinuityComparator",
+    "evaluate_continuity_cohort",
+    "select_continuity_threshold",
+]
 
 
 class Rows(Protocol):

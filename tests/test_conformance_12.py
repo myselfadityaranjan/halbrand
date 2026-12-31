@@ -9,19 +9,19 @@ from pathlib import Path
 import pytest
 
 import halbrand as hb
-from halbrand.hollin import (
+from halbrand._bridge import replay_bounded_queue, verify_bundle_compatibility
+from halbrand.continuity import (
     ContinuityComparison,
-    compute_agent_scorecard,
     evaluate_continuity_cohort,
-    score_model,
     select_continuity_threshold,
 )
-from halbrand.niniel import (
+from halbrand.demo import (
     companion_agent_cohort,
     companion_continuity_cohort,
     east_west_panel,
     grey_havens_archive,
 )
+from halbrand.models import compute_agent_scorecard, score_model
 from halbrand.storage import RunBundle
 
 WEST_GATE = Path(__file__).resolve().parent / "fixtures" / "west_gate"
@@ -309,9 +309,9 @@ def test_fault_09_dropped_attempts_reconciled(tmp_path: Path) -> None:
 def test_fault_10_model_mismatch_reordered_columns(tmp_path: Path) -> None:
     """10 Model mismatch: swapped columns with equal array shape fail prior to inference."""
     compat = json.loads((WEST_GATE / "schema_compat.json").read_text(encoding="utf-8"))
-    assert hb.verify_bundle_compatibility(compat["expected"], compat["valid_actual"]) is True
+    assert verify_bundle_compatibility(compat["expected"], compat["valid_actual"]) is True
     with pytest.raises(ValueError, match="column order mismatch"):
-        hb.verify_bundle_compatibility(compat["expected"], compat["swapped_columns_actual"])
+        verify_bundle_compatibility(compat["expected"], compat["swapped_columns_actual"])
 
     # A trained model refuses the same columns in another order.
     study = hb.Study.synthetic(tmp_path / "s.hb", preset="companion")
@@ -347,13 +347,13 @@ def test_fault_11_runtime_overload_bounded_queue() -> None:
         }
         for i in range(6)
     ]
-    overloaded = hb.replay_bounded_queue("t-load", obs, capacity=3, cutoff_ms=100)
+    overloaded = replay_bounded_queue("t-load", obs, capacity=3, cutoff_ms=100)
     assert overloaded["ingestion"]["dropped_count"] == 3
     assert overloaded["ingestion"]["state"] == "degraded"
     assert overloaded["replay"]["state"] == "degraded"
 
     # Positive control: sufficient queue capacity remains issued
-    healthy = hb.replay_bounded_queue("t-load", obs, capacity=10, cutoff_ms=100)
+    healthy = replay_bounded_queue("t-load", obs, capacity=10, cutoff_ms=100)
     assert healthy["ingestion"]["dropped_count"] == 0
     assert healthy["replay"]["state"] == "issued"
 

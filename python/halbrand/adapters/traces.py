@@ -1,4 +1,4 @@
-"""What an agent did, according to its trace. The Rust crate `halbrand-traces` does the reading."""
+"""What an agent did, according to its trace. Rust does the reading."""
 
 from __future__ import annotations
 

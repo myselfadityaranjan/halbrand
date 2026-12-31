@@ -171,7 +171,7 @@ Store that number as [`dropped_events`](data-contract.md#assignmentsparquet) of 
 
 If no batch arrives after an event was recorded, nothing shows that it was lost. If `stopSending()` returns events and you give up, tell your server the number `collector.recordedEvents` for `collector.streamId` in another way, for example with your own message that the run has ended. Do not add the number of returned events to the missing ones, because they can be among them already.
 
-If your server is written in Rust, `BoundedIngestionQueue` in the crate `halbrand-ithil` can hold the events that wait to be stored. It counts for each run what it had to refuse.
+If your server is written in Rust, it can use `BoundedIngestionQueue`. This holds the events that wait to be stored, and counts for each run what it had to refuse. [How Halbrand is built](how-it-is-built.md#the-crates) says in which crate it is.
 
 ## The same numbers as in Python
 

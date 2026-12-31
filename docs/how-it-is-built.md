@@ -40,7 +40,7 @@ If you want to train a model that names agents, three more parts follow:
 | `halbrand-anor` | Settings, records and file formats that all parts share |
 | `halbrand-bundle` | Creates, reads, checks and changes `.hb` studies |
 | `halbrand-traces` | Reads the traces of agents, and the shell commands in them |
-| `halbrand-ithil` | Replays events as they were known at a given moment |
+| `halbrand-ithil` | Replays events as they were known at a given moment, and holds the events that arrive at a server (`BoundedIngestionQueue`) |
 | `halbrand-gil` | Turns events into features |
 | `halbrand-check` | The harness check, and the comparison of two versions |
 | `halbrand-westfold` | Plans a study and splits its tasks |
@@ -70,7 +70,7 @@ The Python code is in `python/halbrand`. The browser package is in `packages/hal
 | Unit tests | Try one rule at a time | `crates/*/src`, `crates/*/tests`, `tests/` |
 | Property tests | Try a rule on random input, and look for the smallest input that breaks it | `proptest!` in most crates |
 | A second version | Compare the replay, the features and the audit with slow versions that follow the rules word by word | `replay_reference.rs`, `view_reference.rs`, `frontier.rs` |
-| Other software | Compare the models with scikit-learn, and the audit with an integer program in SciPy | `tests/test_hollin_recipes.py`, `tests/test_solver.py` |
+| Other software | Compare the models with scikit-learn, and the audit with an integer program in SciPy | `tests/test_models.py`, `tests/test_solver.py` |
 | Expected output | Compare what commands print with stored text | `crates/halbrand/tests/commands` |
 | Damage | Change files of a study and of traces. The answer must be a clear error or stay the same. | `damage.rs`, `hostile.rs` |
 | Stops | Look at the study at each moment at which a command could be killed | `crates/halbrand/tests/stops.rs` |

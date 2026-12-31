@@ -36,7 +36,7 @@ pub(crate) fn parse_supported(text: &str) -> Result<StudyConfig> {
     if study.recipe == RecipeKind::EnrolledContinuity {
         return Err(not_possible(
             "recipe = 'enrolled_continuity' cannot run as a study yet; compare enrolled profiles \
-             directly with halbrand.hollin.RobustContinuityComparator",
+             directly with halbrand.continuity in Python",
         ));
     }
     if study.claim == ClaimLevel::OperatorMode {

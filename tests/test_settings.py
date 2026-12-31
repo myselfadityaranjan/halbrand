@@ -122,7 +122,7 @@ def test_claim_must_match_the_recipe() -> None:
         (
             'recipe = "agent"\nclaim = "model_family"',
             'recipe = "enrolled_continuity"\nclaim = "enrolled_continuity"',
-            "RobustContinuityComparator",
+            "directly with halbrand.continuity in Python",
         ),
         (
             'views = ["order_v1"]',

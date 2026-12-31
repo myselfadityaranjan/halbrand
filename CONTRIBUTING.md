@@ -79,8 +79,8 @@ Some changes need one more step:
 
 - **Every run counts.** If a run cannot be used, say so and say why. Never leave it out in silence.
 - **An unclear answer is an answer.** Report "can't tell" rather than a guess.
-- **Test data is made up.** Files under `tests/` and `python/halbrand/niniel/` must not contain anything from real people or private traces.
-- **Internal names stay inside.** Users see words such as harness, study and step, and not the names of the crates.
+- **Test data is made up.** Tests and the studies of `halbrand demo` must not contain anything from real people or private traces.
+- **Internal names stay inside.** The crates have names of their own, such as `halbrand-hollin` for the models. [How Halbrand is built](docs/how-it-is-built.md#the-crates) explains them. Users see words such as harness, study and step instead, also in the names of Python modules.
 
 ## Rules for the documentation
 

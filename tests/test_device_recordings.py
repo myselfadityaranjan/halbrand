@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import halbrand as hb
+from halbrand._bridge import replay_bounded_queue
 from study_factory import event, make_study, trial
 
 
@@ -110,6 +111,6 @@ def test_a_study_written_before_device_times_were_kept_can_be_read() -> None:
 def test_a_queue_reports_losses_per_trial() -> None:
     events = [event("t1", i, "read", 100) for i in range(5)]
     events += [event("t2", 0, "read", 100)]
-    result = hb.replay_bounded_queue("t1", events, capacity=3, cutoff_ms=400)
+    result = replay_bounded_queue("t1", events, capacity=3, cutoff_ms=400)
     assert result["ingestion"]["dropped_by_trial"] == {"t1": 2, "t2": 1}
     assert result["replay"]["degraded_reason"] == "ingestion_queue_saturated_dropped_2"

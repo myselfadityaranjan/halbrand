@@ -19,8 +19,8 @@ import pytest
 
 import halbrand as hb
 from halbrand import reports
-from halbrand.hollin import RobustContinuityComparator
-from halbrand.niniel import write_harness_traces
+from halbrand.continuity import RobustContinuityComparator
+from halbrand.demo import write_harness_traces
 from study_factory import make_study, trial
 
 ROOT = Path(__file__).parent.parent

@@ -2,7 +2,7 @@
 
 Halbrand has functions that compare a later session of a person with earlier sessions of the same person. They look at things such as the time between two keys, and say how far the later session is from the earlier ones.
 
-> **Experimental.** These functions were only tried on made-up people. No command uses them, and you cannot use them in a [study](concepts.md#study). Use them only for research with people who agreed to take part, and read [Responsible use](responsible-use.md) first. How somebody types or points can be personal data.
+> **Experimental.** These functions are in the Python module `halbrand.continuity`, and were only tried on made-up people. No command uses them, and you cannot use them in a [study](concepts.md#study). Use them only for research with people who agreed to take part, and read [Responsible use](responsible-use.md) first. How somebody types or points can be personal data.
 
 The earlier sessions of a person make a **profile**. A later session is called a **probe**. It is compared with one profile only: that of the person whom it claims to come from. The functions never search for a person among many.
 
@@ -25,7 +25,7 @@ On the same device, almost everybody is recognised. On the new one, 88 of 100 pe
 ```python
 import random
 
-from halbrand.hollin import (
+from halbrand.continuity import (
     RobustContinuityComparator,
     evaluate_continuity_cohort,
     select_continuity_threshold,
