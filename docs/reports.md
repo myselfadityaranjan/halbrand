@@ -228,12 +228,12 @@ A score that is more than 5 times [the range](method-check.md#scores) away from 
 
 ### `TooFewScores`
 
-Two agents whose scores in two harnesses were not compared, although some of these runs have one. The answer of the report is then never NO.
+Two agents whose scores in two harnesses, or in two versions of one, were not compared, although some of these runs have one. The answer of the report is then never NO.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `agents` | list of texts | The two agents. |
-| `harnesses` | list of texts | The two harnesses. |
+| `harnesses` | list of texts | The two harnesses, or the harness with each of the two versions. |
 | `tasks` | whole number | Tasks on which both agents have a score in both harnesses. A comparison takes 10. |
 
 ## `halbrand diff`

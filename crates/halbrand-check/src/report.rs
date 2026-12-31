@@ -677,12 +677,13 @@ impl ScoreComparison {
     }
 }
 
-/// Two agents in two harnesses whose scores were not compared, although some of these runs have one.
+/// Two agents in two harnesses, or in two versions of one, whose scores were not compared, although
+/// some of these runs have one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TooFewScores {
     /// The two agents.
     pub agents: [String; 2],
-    /// The two harnesses.
+    /// The two harnesses, or the harness with each of the two versions.
     pub harnesses: [String; 2],
     /// Tasks on which both agents have a score in both harnesses.
     pub tasks: usize,

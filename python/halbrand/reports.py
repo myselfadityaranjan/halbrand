@@ -445,8 +445,8 @@ class OutlyingScore(TypedDict):
 class TooFewScores(TypedDict):
     """Two agents whose scores in two harnesses were not compared, although some runs have one.
 
-    `tasks` says on how many tasks both agents have a score in both harnesses. A comparison takes
-    10.
+    The two can also be versions of one harness, which `harnesses` then names with it. `tasks` says
+    on how many tasks both agents have a score in both harnesses. A comparison takes 10.
     """
 
     agents: list[str]
