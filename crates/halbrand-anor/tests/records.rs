@@ -4,8 +4,8 @@ use halbrand_anor::{
     parse_study_toml, validate_assignment, validate_context, validate_identifier,
     validate_label_targets, validate_label_trust, validate_new_observation, validate_observation,
     validate_outcome, AnorResult, AssignmentRecord, AuditConfig, ClockDomain, ContextRecord,
-    ContinuityConfig, Factor, LabelRecord, LabelSource, ObservationRecord, OutcomeRecord,
-    PlannedRole, PrivacyConfig, DEFAULT_SEED, MAX_EXACT_INTEGER,
+    Factor, LabelRecord, LabelSource, ObservationRecord, OutcomeRecord, PlannedRole, PrivacyConfig,
+    DEFAULT_SEED, MAX_EXACT_INTEGER,
 };
 
 const MOST: &str = "9007199254740991";
@@ -340,7 +340,7 @@ fn settings_that_a_study_leaves_out_get_their_usual_value() {
         (study.audit.clone(), study.seed),
         (AuditConfig::default(), DEFAULT_SEED)
     );
-    assert!(study.outside_candidate_test && study.continuity.is_none());
+    assert!(study.outside_candidate_test);
     assert_eq!((study.cutoffs(), study.cutoff_unit()), (&[1500][..], "ms"));
 
     let table = parse_study_toml(&format!("{agents}\n[privacy]")).unwrap();
@@ -351,16 +351,4 @@ fn settings_that_a_study_leaves_out_get_their_usual_value() {
         .replace("@1500", "@20");
     let steps = parse_study_toml(&steps).unwrap();
     assert_eq!((steps.cutoffs(), steps.cutoff_unit()), (&[20][..], "steps"));
-
-    let people = agents
-        .replace("\"agent\"", "\"enrolled_continuity\"")
-        .replace("model_family", "enrolled_continuity");
-    let people = parse_study_toml(&format!("{people}\n[continuity]")).unwrap();
-    let usual = ContinuityConfig {
-        min_samples: 3,
-        min_feature_overlap: 1,
-        dev_false_match_limit: 0.05,
-    };
-    assert_eq!(people.continuity, Some(usual.clone()));
-    assert_eq!(ContinuityConfig::default(), usual);
 }

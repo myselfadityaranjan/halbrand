@@ -25,8 +25,6 @@ pub enum GateStatus {
     NoThresholdMetOutsiderLimit,
     /// Under the limits that name few enough outsiders, its names are not right often enough.
     NoThresholdBeatsSilence,
-    /// A `cell_purity` model from an earlier version, which named agents without this check.
-    NotUsed,
 }
 
 impl GateStatus {
@@ -39,12 +37,11 @@ impl GateStatus {
             Self::NoCalibrationOutsiders => "no_calibration_outsiders",
             Self::NoThresholdMetOutsiderLimit => "no_threshold_met_outsider_limit",
             Self::NoThresholdBeatsSilence => "no_threshold_beats_silence",
-            Self::NotUsed => "not_used",
         }
     }
 
     pub(crate) fn may_name(self) -> bool {
-        matches!(self, Self::Open | Self::NotUsed)
+        self == Self::Open
     }
 
     /// What the status means, in plain words.
@@ -62,9 +59,6 @@ impl GateStatus {
             Self::NoThresholdBeatsSilence => {
                 "stays silent, because no limits hold back outsiders and still give names that are \
                  right often enough"
-            }
-            Self::NotUsed => {
-                "names agents without having been checked on outsiders, so train it again"
             }
         }
     }

@@ -187,8 +187,7 @@ pub mod reports {
 pub mod settings {
     #[doc(inline)]
     pub use halbrand_anor::{
-        AuditConfig, ClaimLevel, ContinuityConfig, ExtractConfig, GateConfig, PrivacyConfig,
-        RecipeKind, StudyConfig,
+        AuditConfig, ClaimLevel, ExtractConfig, GateConfig, PrivacyConfig, RecipeKind, StudyConfig,
     };
     #[doc(inline)]
     pub use halbrand_traces::Pattern;

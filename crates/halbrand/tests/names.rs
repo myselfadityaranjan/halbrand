@@ -88,7 +88,7 @@ fn every_type_in_a_study_has_a_name() {
 fn every_type_in_the_settings_has_a_name() {
     use halbrand::settings::*;
     names! {
-        AuditConfig ClaimLevel ContinuityConfig ExtractConfig GateConfig Pattern PrivacyConfig
+        AuditConfig ClaimLevel ExtractConfig GateConfig Pattern PrivacyConfig
         RecipeKind StudyConfig
     };
 }

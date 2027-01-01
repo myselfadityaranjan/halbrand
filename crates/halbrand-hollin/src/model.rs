@@ -437,12 +437,8 @@ impl Model {
         if agents.is_empty() || !agents.is_sorted_by(|a, b| a < b) {
             return Err(malformed("classes must be distinct names in sorted order"));
         }
-        let mut status = gate.status;
+        let status = gate.status;
         let rule = if name == EstimatorName::CellPurity {
-            // Earlier versions stored limits here, but named agents without applying them.
-            if gate.limits.is_some() {
-                status = GateStatus::NotUsed;
-            }
             let table: CellTable =
                 serde_json::from_value(state).map_err(|e| malformed(stored_json_problem(&e)))?;
             table.check(agents.len())?;
@@ -543,8 +539,7 @@ impl GateReport {
             outsider_agents,
             result,
         } = self.calibration;
-        // The results of an old model come from limits that it never applied.
-        let Some(found) = result.filter(|_| self.status != GateStatus::NotUsed) else {
+        let Some(found) = result else {
             return meaning.to_string();
         };
         let outsiders = match outsider_trials {

@@ -34,7 +34,7 @@ pub use schema::{
     LONGEST_TEXT, MAX_EXACT_INTEGER,
 };
 pub use study::{
-    parse_study_toml, problem_with_names, AuditConfig, ContinuityConfig, ExtractConfig, GateConfig,
-    PrivacyConfig, StudyConfig, DEFAULT_SEED, MAX_SOLVER_WIDTH_CAP,
+    parse_study_toml, problem_with_names, AuditConfig, ExtractConfig, GateConfig, PrivacyConfig,
+    StudyConfig, DEFAULT_SEED, MAX_SOLVER_WIDTH_CAP,
 };
 pub use text::{is_invisible, printable, printable_lines, shortened};

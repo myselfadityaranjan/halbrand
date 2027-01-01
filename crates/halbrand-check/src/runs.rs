@@ -38,6 +38,16 @@ pub enum CheckError {
         /// What is wrong with it.
         detail: String,
     },
+    /// One of the two versions in a [`diff`](crate::diff) holds runs of several agents.
+    #[error("the {which} version holds runs of several agents ({listed}); choose one")]
+    SeveralAgents {
+        /// "old" or "new".
+        which: &'static str,
+        /// The agents found in that version.
+        agents: Vec<String>,
+        /// Those agent names formatted for display.
+        listed: String,
+    },
     /// The events of a trial are not in the right form.
     #[error("trial '{trial_id}' cannot be read: {detail}")]
     Trial {

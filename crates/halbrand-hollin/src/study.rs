@@ -658,12 +658,6 @@ impl SealedTest {
                 &test_set,
                 &conditions,
             )?;
-            if result.gate.status == GateStatus::NotUsed {
-                warnings.push(format!(
-                    "{name} was trained by an earlier version of Halbrand, which never checked \
-                     how many outsiders it names; train again to apply the limit"
-                ));
-            }
             warnings.extend(over_limit(
                 name,
                 "test outsiders",

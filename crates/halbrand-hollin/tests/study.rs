@@ -1109,29 +1109,13 @@ fn a_fit_report_from_before_checksums_can_still_be_tested() {
         .as_object_mut()
         .unwrap()
         .remove("sha256");
-    old["models"]["logistic"]["gate"] = json!({ "status": "not_used" });
+    old["models"]["logistic"]["gate"] = json!({ "status": "open" });
     old["selection"]["logistic"] = json!({ "correct": 8, "wrong": 0 });
     request.fit = serde_json::from_value(old).unwrap();
     let report = SealedTest::new(request).unwrap().run(FIRST_LOOK).unwrap();
     assert_eq!(report.models[&Logistic].scorecard.known.correct, 12);
     assert_eq!(report.warnings.len(), 1);
     assert!(report.warnings[0].contains("trained by an earlier version of Halbrand"));
-}
-
-#[test]
-fn an_old_cell_purity_model_is_tested_with_a_warning() {
-    let study = easy_study();
-    let (fit, models) = fit_models(fit_request(&study, CellPurity)).unwrap();
-    let mut request = test_request(&study, fit, &models);
-    let file = &mut request.models.get_mut(&CellPurity).unwrap().file;
-    file["gate"] = json!({
-        "status": "not_calibrated", "min_top_score": 0.55, "min_margin_gap": 0.1,
-        "max_ood_z_distance": 4.5, "calibration": {}, "reference": null,
-    });
-    let report = SealedTest::new(request).unwrap().run(FIRST_LOOK).unwrap();
-    assert_eq!(report.models[&CellPurity].scorecard.known.correct, 12);
-    assert_eq!(report.warnings.len(), 1);
-    assert!(report.warnings[0].contains("never checked how many outsiders it names"));
 }
 
 #[test]

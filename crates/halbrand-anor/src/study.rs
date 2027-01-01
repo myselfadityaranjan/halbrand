@@ -166,43 +166,6 @@ impl ExtractConfig {
     }
 }
 
-/// Optional parameters for `enrolled_continuity` studies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ContinuityConfig {
-    /// Fewest values that a feature needs in a session before it counts.
-    #[serde(default = "default_min_samples")]
-    pub min_samples: usize,
-    /// Fewest features that a session and a profile must have in common.
-    #[serde(default = "default_min_overlap")]
-    pub min_feature_overlap: usize,
-    /// Largest share of strangers that the chosen threshold may let in, from 0 to 1.
-    #[serde(default = "default_dev_fmr_limit")]
-    pub dev_false_match_limit: f64,
-}
-
-fn default_min_samples() -> usize {
-    3
-}
-
-fn default_min_overlap() -> usize {
-    1
-}
-
-fn default_dev_fmr_limit() -> f64 {
-    0.05
-}
-
-impl Default for ContinuityConfig {
-    fn default() -> Self {
-        Self {
-            min_samples: default_min_samples(),
-            min_feature_overlap: default_min_overlap(),
-            dev_false_match_limit: default_dev_fmr_limit(),
-        }
-    }
-}
-
 /// What a study may record, and for how long it keeps it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -281,9 +244,6 @@ pub struct StudyConfig {
     /// When a model may name an agent.
     #[serde(default)]
     pub gate: GateConfig,
-    /// Settings for a study of kind [`RecipeKind::EnrolledContinuity`].
-    #[serde(default)]
-    pub continuity: Option<ContinuityConfig>,
     /// What is kept.
     #[serde(default)]
     pub privacy: PrivacyConfig,
@@ -411,31 +371,6 @@ impl StudyConfig {
                     "recipe = 'enrolled_continuity' and claim = 'enrolled_continuity' go together"
                         .to_string(),
             });
-        }
-        if self.continuity.is_some() && !enrolled {
-            return Err(AnorError::MalformedStudy {
-                detail: "[continuity] applies only to recipe = 'enrolled_continuity'".to_string(),
-            });
-        }
-        if let Some(ref c) = self.continuity {
-            for (setting, least) in [
-                ("min_samples", c.min_samples),
-                ("min_feature_overlap", c.min_feature_overlap),
-            ] {
-                if least == 0 {
-                    return Err(AnorError::MalformedStudy {
-                        detail: format!(
-                            "continuity.{setting} must be at least 1, or a comparison without \
-                             evidence would count"
-                        ),
-                    });
-                }
-            }
-            if !(0.0..=1.0).contains(&c.dev_false_match_limit) {
-                return Err(AnorError::MalformedStudy {
-                    detail: "continuity.dev_false_match_limit must be in [0.0, 1.0]".to_string(),
-                });
-            }
         }
         if self.privacy.allow_network_features {
             return Err(AnorError::MalformedStudy {
