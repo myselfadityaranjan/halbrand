@@ -1,8 +1,6 @@
 # Known issues
 
-This page lists problems and limits that you may meet in Halbrand 0.3.0, the version on `main`. We tried each one on 30 or 31 December 2026. The few that we only know from reading the code say so.
-
-If you use the release 0.1.0, read [the last section](#if-you-use-version-010) first.
+This page lists problems and limits that you may meet in Halbrand 0.3.0, the version released on 31 December 2026. We tried each one on 30 or 31 December 2026. The few that we only know from reading the code say so.
 
 All results on real traces come from one public set: about 4,500 readable runs of coding agents on the tasks of SWE-bench Verified. Everything else was measured on made-up data.
 
@@ -67,13 +65,6 @@ Halbrand uses a run only if its spans show which calls the agent made. [What is 
 
 ## Packages
 
-- **Halbrand is not on PyPI, npm or crates.io.** [Install it from source](README.md).
+- **Halbrand is not on PyPI, npm or crates.io yet.** Install a wheel from [GitHub Releases](https://github.com/myselfadityaranjan/halbrand/releases) or [build from source](README.md).
 - **The comparison of a person with their own earlier sessions is experimental.** It exists as Python functions only, not as a command, and was tried only on made-up people. Read [Is it still the same person?](docs/continuity.md) first.
 - **`@halbrand/browser` is experimental.** It was tried in Chrome only, and touch and pen were simulated. Its [README](packages/halbrand-browser/README.md#limits) lists what it does not see.
-
-## If you use version 0.1.0
-
-Use `main` instead if you can. If you cannot:
-
-- **Do not rely on its audit, on how often its models give outsiders a name, or on its withdrawals.** Each of these can be wrong. [The changelog](CHANGELOG.md) lists what was fixed since.
-- **Open only `.hb` studies that you made yourself.** Version 0.1.0 stores models as Python pickles, and evaluating a study can run code that someone hid in it.

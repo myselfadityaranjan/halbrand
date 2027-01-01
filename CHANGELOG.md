@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (not released yet)
+## 0.3.0 — 2026-12-31
 
 There was no version 0.2.
 
@@ -105,4 +105,4 @@ Each of these could make a result of 0.1.0 wrong.
 
 ## 0.1.0 (2026-12-29)
 
-First public version. Do not rely on its audit, and do not open studies from other people with it: see [Known issues](KNOWN_ISSUES.md#if-you-use-version-010).
+First prototype version (retired; superseded by 0.3.0). Do not rely on its audit, and do not open untrusted 0.1.0 pickle models.
