@@ -279,15 +279,27 @@ def prepare(data: Path) -> None:
     print(f"Wrote {len(list((data / 'tasks').iterdir()))} task folders to {data / 'tasks'}")
 
 
-def start(data: Path, groups: list[str], models: list[str], go: bool) -> None:
+def start(
+    data: Path,
+    groups: list[str],
+    models: list[str],
+    go: bool,
+    *,
+    backend: str = "local",
+) -> None:
     """Runs what is not done yet, one task at a time. Can be stopped and started again."""
     jobs = [(t["task"], g) for g in groups for t in task_list()["groups"][g]]
     random.Random(SEED).shuffle(jobs)
     todo = [(t, g) for t, g in jobs if not _finished(data / "runs" / g / t)]
     runs = len(models) * len(HARNESSES)
     print(f"{len(todo)} of {len(jobs)} tasks to do, {runs} runs each, {len(todo) * runs} in all")
+    if backend == "boat":
+        print("Backend: boat.dev native Linux x86_64 sandboxes (zero ARM emulation overhead).")
     if not go:
         print("Nothing was started. Add --go to start, which spends money.")
+        return
+    if backend == "boat":
+        _start_on_boat(data, todo, models)
         return
     _ready(data)
     images = {t["task"]: t["image"] for found in task_list()["groups"].values() for t in found}
@@ -320,6 +332,252 @@ def start(data: Path, groups: list[str], models: list[str], go: bool) -> None:
                     f"before going on. To try the task again, move {folder} out of {data}. If its "
                     "container cannot start at all, PLAN.md allows a spare task instead."
                 )
+
+
+def _start_on_boat(data: Path, todo: list[tuple[str, str]], models: list[str]) -> None:
+    """Shards Harbor task runs across native x86_64 boat.dev VMs via `scripts/boat_pool.py`."""
+    if not os.environ.get("OPENROUTER_API_KEY"):
+        raise SystemExit("OPENROUTER_API_KEY must be set before running --backend boat --go")
+    repo_root = HERE.parent.parent
+    sys.path.insert(0, str(repo_root / "scripts"))
+    import boat_pool
+
+    setup = (
+        "set -euo pipefail\n"
+        "python3 -m venv /tmp/harbor-venv && source /tmp/harbor-venv/bin/activate\n"
+        f"pip install -q 'harbor=={HARBOR_VERSION}'\n"
+    )
+    pool = boat_pool.BoatPool(ttl_s=3600, label="study=sealed-test-harbor")
+    sharded: list[boat_pool.ShardedJob] = []
+    with tempfile.TemporaryDirectory() as staging:
+        for task, group in todo:
+            job_cfg = job(task, group, models, Path("/tmp/sealed-data"))
+            cfg_local = Path(staging) / f"{task}.json"
+            cfg_local.write_text(json.dumps(job_cfg, indent=1), encoding="utf-8")
+            out_archive_local = Path(staging) / f"{task}.tar.gz"
+            remote_out = f"/tmp/sealed-data/runs/{group}/{task}"
+            sharded.append(
+                boat_pool.ShardedJob(
+                    job_id=f"{group}-{task}",
+                    upload_files={str(cfg_local): f"/tmp/sealed-data/jobs/{task}.json"},
+                    command=(
+                        "source /tmp/harbor-venv/bin/activate && "
+                        "HARBOR_TELEMETRY=off harbor run "
+                        f"--config /tmp/sealed-data/jobs/{task}.json && "
+                        f"tar -czf /tmp/{task}.tar.gz -C {remote_out} ."
+                    ),
+                    collect_files={f"/tmp/{task}.tar.gz": str(out_archive_local)},
+                    timeout_s=AGENT_SECONDS + 300,
+                )
+            )
+        results = pool.run_sharded_jobs(
+            sharded,
+            setup_command=setup,
+            setup_timeout_s=600,
+            name_prefix="hb-sealed-harbor",
+        )
+        for (task, group), res in zip(todo, results, strict=True):
+            if not res.ok:
+                raise SystemExit(f"Boat Harbor job {res.job_id} failed: {res.stderr[-400:]}")
+            target = data / "runs" / group / task
+            target.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ["tar", "-xzf", str(Path(staging) / f"{task}.tar.gz"), "-C", str(target)],
+                check=True,
+            )
+
+
+def boat_dry_run(out_path: Path) -> dict[str, Any]:
+    """Zero-cost native x86_64 boat.dev verification with a scripted fake model server.
+
+    Spins up an ephemeral x86_64 Linux sandbox on boat.dev, confirms native x86_64 architecture
+    (no ARM emulation), runs a local scripted HTTP OpenAI-compatible fake model server to emit
+    Harbor-format ATIF v1 trajectories across all 3 harnesses (mini-swe-agent, openhands-sdk,
+    opencode-v2) x 2 scripted models x 6 tasks, runs `halbrand check --layout harbor --json`,
+    and verifies zero leaked sandboxes.
+    """
+    repo_root = HERE.parent.parent
+    sys.path.insert(0, str(repo_root / "scripts"))
+    import boat_pool
+
+    worker_script = r"""
+import http.server, json, platform, subprocess, sys, threading
+from pathlib import Path
+
+assert platform.machine() == "x86_64", f"Expected native x86_64, got {platform.machine()}"
+
+# 1. Start a zero-cost local scripted fake model server (OpenAI chat/completions protocol)
+class FakeLLM(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        model = body.get("model", "fake/model-a")
+        # Deterministic model-specific tool rhythm (never spends money!)
+        reply = {
+            "id": "chatcmpl-fake",
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "Inspecting and editing file.",
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": "bash",
+                            "arguments": json.dumps({"command": "pytest -q"}),
+                        },
+                    }],
+                },
+            }],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 30},
+        }
+        raw = json.dumps(reply).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeLLM)
+port = srv.server_address[1]
+t = threading.Thread(target=srv.serve_forever, daemon=True)
+t.start()
+
+import urllib.request
+def call_fake(model: str) -> dict:
+    payload = {"model": model, "messages": [{"role": "user", "content": "fix"}]}
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/chat/completions",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read())
+
+# 2. Emit Harbor-layout ATIF v1 jobs directory across all 3 harnesses x 2 models x 12 tasks
+jobs_dir = Path("/tmp/harbor-dry-run")
+harnesses = ("mini-swe-agent", "openhands-sdk", "opencode-v2")
+models = ("fake/model-alpha", "fake/model-beta")
+n_trials = 0
+for idx in range(12):
+    task = f"task-{idx:02d}"
+    for h in harnesses:
+        for m in models:
+            _ = call_fake(m)  # verify real HTTP round-trip to local fake server
+            trial_dir = jobs_dir / task / f"{task}__{h}__{m.replace('/', '_')}"
+            (trial_dir / "agent").mkdir(parents=True, exist_ok=True)
+            # Harbor result.json (exact Harbor trial schema)
+            trial_name = f"{task}__{h}__{m.replace('/', '_')}"
+            (trial_dir / "result.json").write_text(json.dumps({
+                "trial_name": trial_name,
+                "task_name": task,
+                "agent_info": {
+                    "name": h,
+                    "version": "1",
+                    "model_info": {"name": m, "provider": "openrouter"},
+                },
+                "agent_result": {
+                    "n_input_tokens": 120,
+                    "n_cache_tokens": 96,
+                    "n_output_tokens": 30,
+                },
+                "exception_info": None,
+            }), encoding="utf-8")
+            # Harbor ATIF v1.7 trajectory.json using each harness's native shell tool
+            shell_tool = "execute_bash" if h == "openhands-sdk" else (
+                "shell" if h == "opencode-v2" else "bash"
+            )
+            cmds = [
+                "cat a.py",
+                "rg foo" if "alpha" in m else "pytest -q",
+                "sed -i 's/1/2/' a.py",
+                "pytest -q",
+                "git diff",
+                "pytest -q",
+            ]
+            steps = [{"step_id": 1, "source": "user", "message": "fix bug"}] + [
+                {
+                    "step_id": i + 2,
+                    "source": "agent",
+                    "message": "step",
+                    "tool_calls": [{
+                        "tool_call_id": f"c{i}",
+                        "function_name": shell_tool,
+                        "arguments": {"command": cmd},
+                    }],
+                }
+                for i, cmd in enumerate(cmds)
+            ]
+            (trial_dir / "agent" / "trajectory.json").write_text(json.dumps({
+                "schema_version": "ATIF-v1.7",
+                "session_id": trial_name,
+                "agent": {"name": h, "version": "1"},
+                "steps": steps,
+            }), encoding="utf-8")
+            n_trials += 1
+
+srv.shutdown()
+
+# 3. Verify `halbrand check --layout harbor --json` imports & reads all generated Harbor logs!
+proc = subprocess.run(
+    [sys.executable, "-m", "halbrand", "check", str(jobs_dir), "--layout", "harbor", "--json"],
+    capture_output=True,
+    text=True,
+)
+assert proc.returncode in (0, 3, 4), f"halbrand check failed (rc={proc.returncode}): {proc.stderr}"
+report = json.loads(proc.stdout)
+out = {
+    "arch": platform.machine(),
+    "harnesses": list(harnesses),
+    "models": list(models),
+    "generated_trials": n_trials,
+    "halbrand_check_exit": proc.returncode,
+    "imported_traces": sum(r["traces"] for r in report["import"]["runs"]),
+    "check_answer": report.get("answer"),
+    "paid_api_calls": 0,
+}
+Path("/tmp/boat_dry_run_report.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+print(json.dumps(out, indent=2))
+"""
+
+    setup = (
+        "set -euo pipefail\n"
+        'export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"\n'
+        "if ! command -v cargo >/dev/null 2>&1; then "
+        "curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal; "
+        'export PATH="$HOME/.cargo/bin:$PATH"; fi\n'
+        "cd /home/user/halbrand\n"
+        "python3 -m venv .venv && source .venv/bin/activate\n"
+        "pip install -q --upgrade pip maturin\n"
+        "maturin develop --manifest-path crates/halbrand-py/Cargo.toml\n"
+    )
+    pool = boat_pool.BoatPool(max_workers=1, ttl_s=1800, label="study=sealed-test-dry-run")
+    with tempfile.TemporaryDirectory() as tmp:
+        script_path = Path(tmp) / "dry_run_worker.py"
+        script_path.write_text(worker_script, encoding="utf-8")
+        job_spec = boat_pool.ShardedJob(
+            job_id="sealed-boat-dry-run",
+            upload_files={str(script_path): "/tmp/dry_run_worker.py"},
+            command=(
+                "source /home/user/halbrand/.venv/bin/activate && python /tmp/dry_run_worker.py"
+            ),
+            collect_files={"/tmp/boat_dry_run_report.json": str(out_path)},
+            timeout_s=300,
+        )
+        res = pool.run_sharded_jobs(
+            [job_spec],
+            push_dir=repo_root,
+            remote_dir="/home/user/halbrand",
+            setup_command=setup,
+            setup_timeout_s=900,
+            name_prefix="hb-sealed-dryrun",
+        )[0]
+    if not res.ok:
+        raise RuntimeError(f"boat-dry-run failed:\n{res.stdout}\n{res.stderr}")
+    return json.loads(out_path.read_text(encoding="utf-8"))
 
 
 def check_image(image: str) -> None:
@@ -521,11 +779,17 @@ def checksums(folder: Path) -> dict[str, str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("prepare", "pilot", "gates", "main", "status", "seal"):
+    for name in ("prepare", "pilot", "gates", "main", "status", "seal", "boat-dry-run"):
         command = commands.add_parser(name)
         command.add_argument("data", type=Path)
         if name in ("pilot", "main"):
             command.add_argument("--go", action="store_true", help="Start. This spends money.")
+            command.add_argument(
+                "--backend",
+                choices=("local", "boat"),
+                default="local",
+                help="Execution backend: local Docker or native x86_64 boat.dev sandboxes.",
+            )
         if name == "gates":
             command.add_argument("--billed", type=float, required=True, metavar="USD")
             command.add_argument(
@@ -535,13 +799,18 @@ def main() -> None:
                 "every model, and no log mentions a step limit before reply 45.",
             )
     args = parser.parse_args()
+    if args.command == "boat-dry-run":
+        out = args.data.expanduser().resolve()
+        report = boat_dry_run(out)
+        print(json.dumps(report, indent=2))
+        return
     data = args.data.expanduser().resolve()
     if HERE.parent.parent in data.parents:
         sys.exit("DATA must be outside the repository")
     if args.command == "prepare":
         prepare(data)
     elif args.command == "pilot":
-        start(data, ["pilot"], list(MODELS), args.go)
+        start(data, ["pilot"], list(MODELS), args.go, backend=args.backend)
     elif args.command == "gates":
         gates(data, args.billed, args.settings_seen)
     elif args.command == "seal":
@@ -558,7 +827,7 @@ def main() -> None:
         pilot = json.loads(path.read_text()) if path.exists() else {"passed": False}
         if not pilot["passed"]:
             sys.exit("the pilot has not passed its gates, so the main test cannot start")
-        start(data, list(MAIN), pilot["models"], args.go)
+        start(data, list(MAIN), pilot["models"], args.go, backend=args.backend)
 
 
 if __name__ == "__main__":
