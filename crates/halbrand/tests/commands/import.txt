@@ -273,7 +273,7 @@ These runs count as failed, and stay in the study:
   1 x editor/beta: not valid JSON
       editor/beta/fix-02.json
 
-Ignored 1 file that Halbrand cannot read as traces: notes.txt
+Ignored 1 file in which Halbrand finds no run: notes.txt
 
 Next: halbrand check mixed.hb
 

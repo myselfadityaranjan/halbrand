@@ -19,6 +19,7 @@ There was no version 0.2.
 **Your own traces**
 
 - `halbrand import` makes a study from a folder of traces. It reads OpenHands, mini-swe-agent, SWE-agent, Claude Code, Codex, Inspect, and the jobs of Harbor. It also reads [traces of OpenTelemetry](docs/opentelemetry.md) in OTLP JSON, which many other programs can write. It uses a run of these only if the spans show which calls the agent made, and says why it refuses the others. For any other harness, there is [a small format that you can write yourself](docs/import.md#a-format-you-can-write-yourself).
+- The readers were tried with files of 20 real programs running against a scripted model, so that the calls of each run are known. [The scripts](tests/real-traces/README.md) are in the repository.
 - An import keeps the type and order of the actions, and the score and cost of each run. It keeps no messages, no code and no arguments of commands.
 - An import warns about what could mislead you, such as traces that do not say how their run ended, copies of a trace, or files that do not fit the layout.
 - If a trace uses a tool that Halbrand does not know, the import stops and asks what the tool does. `--list-tools` and `--tools` let you answer in a file.

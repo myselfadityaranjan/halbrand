@@ -21,6 +21,9 @@ struct Program {
     agent: Option<Kind>,
     /// Whether several agents work one after the other in the same run.
     is_crew: bool,
+    /// Whether only subagents have a span of their own. Each question to a model and each group of
+    /// calls of a run is then a trace of its own, unless a job stands around them.
+    is_spread: bool,
     /// What stands around each question to a model, and around each group of calls.
     around_question: Option<Kind>,
     around_calls: Option<Kind>,
@@ -37,13 +40,15 @@ const OPERATION: &str = "gen_ai.operation.name";
 const INFERENCE: &str = "openinference.span.kind";
 const FIRST_MS: u64 = 1_798_624_800_000;
 const MCP_CLIENT: Kind = ("tools/call", &[("mcp.method.name", "tools/call")]);
+const MCP_LIBRARY: &str = "mcp-python-sdk";
 
 const CONVENTION: Program = Program {
     name: "the convention",
-    library: "",
+    library: "an.agent",
     around: &[],
     agent: Some(("invoke_agent coder", &[(OPERATION, "invoke_agent")])),
     is_crew: false,
+    is_spread: false,
     around_question: None,
     around_calls: None,
     question: ("chat", &[(OPERATION, "chat")]),
@@ -56,11 +61,11 @@ const CONVENTION: Program = Program {
 const GRAPH: Program = Program {
     name: "a graph of LangGraph",
     library: "openinference.instrumentation.langchain",
-    around: &[("LangGraph", &[(INFERENCE, "CHAIN")])],
+    around: &[("coder", &[(INFERENCE, "CHAIN")])],
     agent: None,
-    around_question: Some(("agent", &[(INFERENCE, "AGENT")])),
+    around_question: Some(("model", &[(INFERENCE, "CHAIN")])),
     around_calls: Some(("tools", &[(INFERENCE, "CHAIN")])),
-    question: ("ChatModel", &[(INFERENCE, "LLM")]),
+    question: ("ChatOpenAI", &[(INFERENCE, "LLM")]),
     call: ("tool", &[(INFERENCE, "TOOL")]),
     tool: Some("tool.name"),
     conversation: "session.id",
@@ -71,8 +76,8 @@ const PROGRAMS: [Program; 11] = [
     CONVENTION,
     GRAPH,
     Program {
-        name: "a graph without a mark",
-        around_question: Some(("model", &[(INFERENCE, "CHAIN")])),
+        name: "a graph with a step that is called agent",
+        around_question: Some(("agent", &[(INFERENCE, "AGENT")])),
         ..GRAPH
     },
     Program {
@@ -82,21 +87,15 @@ const PROGRAMS: [Program; 11] = [
         ..CONVENTION
     },
     Program {
-        name: "Pydantic AI",
-        agent: Some(("agent run", &[])),
-        around_calls: Some(("running tools", &[])),
-        call: ("running tool", &[]),
-        ..CONVENTION
-    },
-    Program {
         name: "a crew of OpenInference",
+        library: "openinference.instrumentation.crewai",
         around: &[("Crew.kickoff", &[(INFERENCE, "CHAIN")])],
         agent: Some((
             "coder._execute_core",
             &[(INFERENCE, "AGENT"), ("graph.node.id", "coder")],
         )),
         is_crew: true,
-        question: ("ChatModel", &[(INFERENCE, "LLM")]),
+        question: ("OpenAI", &[(INFERENCE, "LLM")]),
         call: ("tool", &[(INFERENCE, "TOOL")]),
         tool: Some("tool.name"),
         conversation: "session.id",
@@ -104,9 +103,9 @@ const PROGRAMS: [Program; 11] = [
     },
     Program {
         name: "OpenLLMetry",
-        around: &[("job.workflow", &[("traceloop.span.kind", "workflow")])],
+        library: "opentelemetry.instrumentation.openai_agents",
+        around: &[("Agent Workflow", &[("traceloop.span.kind", "workflow")])],
         agent: Some(("coder.agent", &[("traceloop.span.kind", "agent")])),
-        around_calls: Some(("act.task", &[("traceloop.span.kind", "task")])),
         call: ("a.tool", &[("traceloop.span.kind", "tool")]),
         tool: Some("traceloop.entity.name"),
         conversation: "session.id",
@@ -114,6 +113,7 @@ const PROGRAMS: [Program; 11] = [
     },
     Program {
         name: "Claude Code",
+        library: "claude_code",
         agent: Some(("claude_code.interaction", &[])),
         question: ("claude_code.llm_request", &[]),
         call: ("claude_code.tool", &[]),
@@ -124,7 +124,8 @@ const PROGRAMS: [Program; 11] = [
     },
     Program {
         name: "Codex",
-        around: &[("codex.exec", &[]), ("session_loop", &[])],
+        library: "codex_exec",
+        around: &[("turn/start", &[]), ("op.dispatch.turn_input", &[])],
         agent: Some(("session_task.turn", &[])),
         question: ("run_sampling_request", &[]),
         call: ("", &[("codex.tool.phase", "dispatch")]),
@@ -133,7 +134,18 @@ const PROGRAMS: [Program; 11] = [
         ..CONVENTION
     },
     Program {
+        name: "Gemini CLI",
+        library: "gemini-cli",
+        agent: Some(("agent_call", &[(OPERATION, "agent_call")])),
+        is_spread: true,
+        around_calls: Some(("schedule_tool_calls", &[(OPERATION, "schedule_tool_calls")])),
+        question: ("llm_call", &[(OPERATION, "llm_call")]),
+        call: ("tool_call", &[(OPERATION, "tool_call")]),
+        ..CONVENTION
+    },
+    Program {
         name: "the AI SDK",
+        library: "ai",
         agent: Some(("ai.generateText", &[])),
         question: ("ai.generateText.doGenerate", &[]),
         call: ("ai.toolCall", &[]),
@@ -143,6 +155,7 @@ const PROGRAMS: [Program; 11] = [
     },
     Program {
         name: "OpenHands",
+        library: "lmnr.tracer",
         around: &[("conversation", &[])],
         agent: Some(("conversation.run", &[])),
         around_question: Some(("agent.step", &[])),
@@ -228,16 +241,16 @@ struct World {
     times: HashSet<u64>,
     /// Whether runs go on at the same time.
     is_parallel: bool,
-    /// Whether the program leaves some calls to the client of MCP, which records them anyway.
-    has_calls_of_client: bool,
-    /// Whether the spans of some servers and clients are not linked to the calls. Then a complete run
-    /// can be refused.
+    /// Whether the spans of some servers and clients are not linked to the calls, or stand there
+    /// instead of them. Then a complete run can be refused.
     has_unlinked: bool,
     /// Whether agents start others without a call. Then a complete run can be refused.
     has_uncalled: bool,
     spans: Vec<Made>,
     /// The first span of each run.
     tops: Vec<usize>,
+    /// The parts of runs that stand in no span of their own program.
+    loose: Vec<usize>,
     /// The run of each call, and who made it.
     calls: Vec<(usize, By)>,
     traces: u64,
@@ -310,13 +323,14 @@ impl World {
         if program.agent.is_none() {
             self.spans[above].is_work = true;
         }
+        let is_loose = program.is_spread && depth == 0;
         let agents = if program.is_crew {
             1 + self.dice.below(3)
         } else {
             1
         };
         for _ in 0..agents {
-            let Some(kind) = program.agent else {
+            let Some(kind) = program.agent.filter(|_| !is_loose) else {
                 self.turns(place, above, by, depth);
                 continue;
             };
@@ -330,22 +344,26 @@ impl World {
 
     fn turns(&mut self, place: &Place, agent: usize, by: By, depth: u64) {
         let program = place.program;
+        let is_loose = program.is_spread && depth == 0;
+        let mut asked_calls = 0;
         for _ in 0..1 + self.dice.below(2) {
-            let step = program
-                .around_question
-                .map(|kind| self.open_kind(place, agent, kind));
-            let asked = self.open_kind(place, step.unwrap_or(agent), program.question);
-            self.spans[asked].is_work = true;
-            iter::once(asked)
-                .chain(step)
-                .for_each(|span| self.close(span));
+            let asked = self.ask(place, agent, is_loose, asked_calls);
             let calls = self.dice.below(3);
             if calls == 0 {
                 continue;
             }
+            if program.is_spread {
+                asked_calls += calls;
+                let answer = r#"{"functionCall":{}}"#.repeat(calls as usize);
+                let fields = &mut self.spans[asked].fields;
+                fields.push(("gen_ai.output.messages", answer));
+            }
             let step = program
                 .around_calls
                 .map(|kind| self.open_kind(place, agent, kind));
+            if let Some(step) = step.filter(|_| is_loose) {
+                self.set_loose(step, agent);
+            }
             let mut last_end = 0;
             for _ in 0..calls {
                 let server = self.server();
@@ -359,18 +377,51 @@ impl World {
             }
             self.now = self.now.max(last_end);
             step.into_iter().for_each(|span| self.close(span));
-            // No call says that this one is a subagent.
+            // No call says that this one is a subagent. A graph in an agent is a part of it.
             let program = &PROGRAMS[self.dice.below(PROGRAMS.len() as u64) as usize];
-            let is_agent = place.program.agent.is_some() && depth == 0;
+            let is_agent = place.program.agent.is_some() && !is_loose && depth == 0;
             if self.has_uncalled && is_agent && self.dice.is_in(30) {
                 let helper = Place {
                     program,
                     conversation: None,
                     ..*place
                 };
-                self.work(&helper, agent, By::Other, 2);
+                let by = program.agent.map_or(by, |_| By::Other);
+                self.work(&helper, agent, by, 2);
             }
         }
+        // Only its last answer shows that such a run is over.
+        if is_loose {
+            self.ask(place, agent, is_loose, asked_calls);
+        }
+    }
+
+    /// Asks the model, which is told all calls that it asked for before.
+    fn ask(&mut self, place: &Place, agent: usize, is_loose: bool, before: u64) -> usize {
+        let step = place.program.around_question;
+        let step = step.map(|kind| self.open_kind(place, agent, kind));
+        let asked = self.open_kind(place, step.unwrap_or(agent), place.program.question);
+        self.spans[asked].is_work = true;
+        if place.program.is_spread {
+            let talk = r#"{"functionCall":{}}"#.repeat(before as usize);
+            let fields = &mut self.spans[asked].fields;
+            fields.push(("gen_ai.input.messages", talk));
+        }
+        if is_loose {
+            self.set_loose(asked, agent);
+        }
+        self.close(asked);
+        step.into_iter().for_each(|span| self.close(span));
+        asked
+    }
+
+    /// Moves a part of a run into a trace of its own, unless a job stands around the run.
+    fn set_loose(&mut self, part: usize, around: usize) {
+        if self.spans[around].name != "job" {
+            self.traces += 1;
+            (self.spans[part].trace, self.spans[part].parent) = (self.traces, None);
+        }
+        self.loose.push(part);
     }
 
     fn server(&mut self) -> Server {
@@ -380,8 +431,8 @@ impl World {
             3 if self.has_unlinked => Server::Beside,
             4 if self.has_unlinked => Server::Apart { has_gateway: true },
             5 if self.has_unlinked => Server::Apart { has_gateway: false },
-            6 | 7 if self.has_unlinked || self.has_calls_of_client => Server::Client {
-                is_instead: self.has_calls_of_client,
+            6 | 7 if self.has_unlinked => Server::Client {
+                is_instead: self.dice.is_in(50),
             },
             8 | 9 => Server::Database,
             _ => Server::None,
@@ -446,7 +497,7 @@ impl World {
         let at = self.open_kind(place, parent, MCP_CLIENT);
         let name = format!("tools/call {}", self.tool_of_server(number));
         let span = &mut self.spans[at];
-        span.name = name;
+        (span.name, span.library) = (name, MCP_LIBRARY);
         (span.kind, span.call, span.is_work) = (3, Some(number), true);
         self.close(at);
         at
@@ -488,6 +539,7 @@ impl World {
             let tool = world.tool_of_server(number);
             let span = &mut world.spans[at];
             (span.kind, span.program, span.call) = (kind, program, Some(number));
+            span.library = MCP_LIBRARY;
             span.is_remote = parent.is_some() && kind == 2;
             span.fields = vec![("mcp.method.name", "tools/call".to_owned())];
             if !is_unnamed {
@@ -522,6 +574,7 @@ struct File {
     stopped_at: u64,
     /// When the first span of each run ended, if the program did not wait for the others.
     ends: Vec<u64>,
+    is_job: bool,
     /// By how much the clocks of the servers are ahead.
     ahead: u64,
     about: String,
@@ -533,11 +586,11 @@ fn make(seed: u64) -> File {
         now: 0,
         times: HashSet::new(),
         is_parallel: false,
-        has_calls_of_client: false,
         has_unlinked: false,
         has_uncalled: false,
         spans: Vec::new(),
         tops: Vec::new(),
+        loose: Vec::new(),
         calls: Vec::new(),
         traces: 1,
     };
@@ -552,7 +605,6 @@ fn make(seed: u64) -> File {
     let place = place[world.dice.below(5) as usize];
     let is_job = place.ends_with("job");
     world.is_parallel = world.dice.is_in(35);
-    world.has_calls_of_client = world.dice.is_in(50);
     world.has_unlinked = world.dice.is_in(25);
     world.has_uncalled = world.dice.is_in(10);
     let is_parallel = world.is_parallel;
@@ -565,11 +617,10 @@ fn make(seed: u64) -> File {
     about = format!("{about}, talk {is_talk}, early {is_early}");
     let job = is_job.then(|| world.open(1, None, "job"));
     let (first, mut last) = (world.now, world.now);
-    let (mut has_unmarked, mut ends) = (false, Vec::new());
+    let mut ends = Vec::new();
     for run in 0..runs {
         let program = &PROGRAMS[world.dice.below(PROGRAMS.len() as u64) as usize];
         about = format!("{about}, {}", program.name);
-        has_unmarked |= program.name == "a graph without a mark";
         world.now = if is_parallel { first } else { last };
         if !is_job {
             world.traces += 1;
@@ -581,15 +632,17 @@ fn make(seed: u64) -> File {
         };
         let top = world.spans.len();
         world.tops.push(top);
-        let number = if is_talk { 0 } else { run };
+        // All that names one conversation and stands in no agent is one run.
+        let is_spread = program.is_spread;
+        let number = if is_talk && !is_spread { runs } else { run };
         let place_of_run = Place {
             program,
             run,
-            conversation: is_named.then(|| format!("conversation {number}")),
+            conversation: (is_named || is_spread).then(|| format!("conversation {number}")),
         };
         world.work(&place_of_run, around, By::Agent, 0);
         ends.push(u64::MAX);
-        if is_early {
+        if is_early && !is_spread {
             let (start, end) = world.spans[top].times;
             ends[run] = start + 1 + world.dice.below(end - start);
             world.spans[top].times.1 = ends[run];
@@ -598,6 +651,9 @@ fn make(seed: u64) -> File {
             "alone" => world.spans[top].parent = None,
             "below another program" | "lost job" => world.spans[top].is_remote = true,
             _ => {}
+        }
+        for part in std::mem::take(&mut world.loose) {
+            world.spans[part].is_remote = place == "lost job";
         }
         if !is_job {
             world.close(around);
@@ -628,15 +684,9 @@ fn make(seed: u64) -> File {
         early = if is_damaged { sent } else { kept.clone() };
         early.retain(|at| world.spans[*at].times.0 < stopped_at && world.dice.is_in(share));
     }
-    let has_flags = place == "lost job" || world.dice.is_in(80);
-    // Agents below a lost span can be one run, and so can the parts of one conversation if nothing
-    // says when they were over. If nothing marks a graph as an agent, the job around it can be one.
-    let can_be_one = match place {
-        "job" => has_unmarked,
-        "lost job" => true,
-        "below another program" => is_talk && (is_early || !has_flags),
-        _ => is_talk && is_early,
-    };
+    // Old exporters do not say that the span above the agent is of another program.
+    let has_flags = world.dice.is_in(80);
+    let has_unclear_top = !has_flags && ["lost job", "below another program"].contains(&place);
     let kept = kept.into_iter().map(|at| (at, false));
     let mut kept: Vec<_> = kept.chain(early.into_iter().map(|at| (at, true))).collect();
     for at in (1..kept.len()).rev() {
@@ -651,14 +701,12 @@ fn make(seed: u64) -> File {
             0
         },
         has_flags,
-        is_complete: !(is_damaged
-            || world.has_unlinked
-            || world.has_uncalled
-            || (can_be_one && runs > 1)),
+        is_complete: !(is_damaged || world.has_unlinked || world.has_uncalled || has_unclear_top),
         world,
         kept,
         stopped_at,
         ends,
+        is_job,
         about,
     }
 }
@@ -715,10 +763,12 @@ fn damage(world: &mut World, kept: &mut Vec<usize>, runs: usize, is_early: bool)
 /// not know the trace.
 fn lose_context(world: &mut World) {
     let can_be_lost = |span: &Made| {
-        // Nothing tells other agents from runs if they do not name the conversation.
+        // Nothing tells other agents from runs if they do not name the conversation, or if the agent
+        // of a run has no span either.
         let is_part = ["agent", "model", "tools"].contains(&&*span.name)
             || span.fields.iter().any(|(name, _)| name.ends_with(".id"));
-        span.run.is_some() && (span.call.is_some() || is_part)
+        let is_spread = span.library == "gemini-cli";
+        span.run.is_some() && !is_spread && (span.call.is_some() || is_part)
     };
     let all = 0..world.spans.len();
     let all: Vec<usize> = all.filter(|at| can_be_lost(&world.spans[*at])).collect();
@@ -799,19 +849,6 @@ impl File {
         shown
     }
 
-    /// The spans around another one, from the nearest one on.
-    fn around(&self, at: usize) -> impl Iterator<Item = &Made> {
-        let above = |at: &usize| self.world.spans[*at].parent.map(|at| at as usize);
-        let around = iter::successors(above(&at), above);
-        around.map(|at| &self.world.spans[at])
-    }
-
-    fn has_only_subagents(&self, run: usize) -> bool {
-        let of_run = self.kept.iter().map(|(at, _)| *at);
-        let mut of_run = of_run.filter(|at| self.world.spans[*at].run == Some(run));
-        of_run.all(|at| self.around(at).any(|span| span.call.is_some()))
-    }
-
     fn made_before_the_stop(&self, run: usize) -> impl Iterator<Item = usize> + '_ {
         let own = move |span: &&Made| span.run == Some(run) && span.times.0 < self.stopped_at;
         let calls = self.world.spans.iter().filter(own);
@@ -820,13 +857,10 @@ impl File {
     }
 }
 
-/// When the calls of a run that counts began, and whether the report says that the span above it is
-/// missing.
-fn used(trace: &Trace) -> Option<(Vec<u64>, bool)> {
+/// When the calls of a run that counts began.
+fn used(trace: &Trace) -> Option<Vec<u64>> {
     let times = trace.actions.as_ref().ok()?.times_ms.iter();
-    let times = times.map(|(_, ms)| *ms as u64 - FIRST_MS).collect();
-    let spans = trace.origin.spans.as_ref()?;
-    Some((times, spans.lacks_spans))
+    Some(times.map(|(_, ms)| *ms as u64 - FIRST_MS).collect())
 }
 
 /// Reads the file and gives how many runs count, or says what is wrong.
@@ -841,22 +875,18 @@ fn check(file: &File, tools: &ToolMap) -> Result<usize, String> {
         .collect();
     let mut seen = HashSet::new();
     let used: Vec<_> = traces.iter().filter_map(used).collect();
-    for (times, lacks_spans) in &used {
+    for times in &used {
         let own: Vec<usize> = times.iter().map(|time| at_time[time]).collect();
-        let Some((run, by)) = own.first().map(|call| file.world.calls[*call]) else {
+        let Some((run, _)) = own.first().map(|call| file.world.calls[*call]) else {
             return Err("a run without a call counts".to_owned());
         };
         if !seen.insert(run) {
             return Err(format!("the run {run} counts twice"));
         }
-        // Nothing shows what a subagent is if all above it is lost.
-        if by == By::Other && *lacks_spans && file.has_only_subagents(run) {
-            continue;
-        }
         let shown = shown.get(&run).cloned().unwrap_or_default();
         let mut expected = shown.clone();
-        // A stopped program leaves no sign of the calls that went on, besides the open first span.
-        if file.stopped_at < u64::MAX && file.ends[run] == u64::MAX && !lacks_spans {
+        // A program that was stopped has made more calls than those that it could send.
+        if file.stopped_at < u64::MAX && file.ends[run] == u64::MAX {
             for call in file.made_before_the_stop(run) {
                 expected.entry(call).or_insert(u64::MAX);
             }
@@ -897,21 +927,33 @@ fn check(file: &File, tools: &ToolMap) -> Result<usize, String> {
     Ok(used.len())
 }
 
-/// Every trace with work gives a run or is counted, also beside others.
+/// Every trace with work gives a run or is counted, also beside others. Those that name the same
+/// conversation can be one run, so they count together.
 fn nothing_vanished(
     file: &File,
     traces: &[Trace],
     read: impl Fn(&str) -> Result<Vec<Trace>, TraceError>,
 ) -> Result<(), String> {
-    let mut at_work: HashMap<u64, bool> = HashMap::new();
+    let spans = &file.world.spans;
+    let mut named: HashMap<u64, &str> = HashMap::new();
+    for span in spans {
+        let conversation = span.fields.iter().find(|(name, _)| name.ends_with(".id"));
+        let conversation = conversation.map(|(_, id)| if file.is_job { "job" } else { &**id });
+        named.extend(conversation.map(|id| (span.trace, id)));
+    }
+    let together = |trace: u64| match named.get(&trace) {
+        Some(conversation) => Err(*conversation),
+        None => Ok(trace),
+    };
+    let mut at_work: HashMap<_, bool> = HashMap::new();
     for (at, _) in &file.kept {
-        let span = &file.world.spans[*at];
-        *at_work.entry(span.trace).or_default() |= span.is_work;
+        let span = &spans[*at];
+        *at_work.entry(together(span.trace)).or_default() |= span.is_work;
     }
     // Runs, calls of others, calls of nobody and traces without a call.
     let mut expected = [0; 4];
     for (trace, has_work) in at_work {
-        match read(&file.text(|other| other == trace)) {
+        match read(&file.text(|other| together(other) == trace)) {
             Ok(traces) => {
                 let counts = counts(&traces);
                 expected
@@ -927,7 +969,7 @@ fn nothing_vanished(
                 expected[2] += outside;
             }
             Err(TraceError::NoToolSpans { .. }) => expected[3] += usize::from(has_work),
-            Err(other) => return Err(format!("the trace {trace} is refused: {other}")),
+            Err(other) => return Err(format!("the trace {trace:?} is refused: {other}")),
         }
     }
     let found = counts(traces);

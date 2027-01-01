@@ -51,6 +51,9 @@ finish = "finish"
 # share the class MCPToolAction, so nothing says what these do.
 TerminalAction = { shell = "command", typed = "is_input" }
 FileEditorAction = { by = "command", values = { view = "read", create = "edit", str_replace = "edit", insert = "edit", undo_edit = "edit" } }
+GlobAction = "search"
+GrepAction = "search"
+TaskAction = "other"
 ThinkAction = "ignore"
 TaskTrackerAction = "ignore"
 FinishAction = "finish"
@@ -141,6 +144,8 @@ TodoWrite = "ignore"
 
 [codex]
 exec_command = { shell = "cmd" }
+# A script that calls other tools. The file does not say which ones in a form of its own.
+exec = "other"
 shell = { shell = "command" }
 shell_command = { shell = "command" }
 local_shell_call = { shell = "command" }
@@ -168,6 +173,9 @@ wait_agent = "other"
 web_search_call = "other"
 write_stdin = "other"
 image_generation_call = "other"
+# The spans of Codex join the name of a group of tools with that of the tool.
+"collaboration*" = "other"
+"multi_agent_v1*" = "other"
 get_context_remaining = "ignore"
 new_context = "ignore"
 update_plan = "ignore"

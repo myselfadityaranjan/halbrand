@@ -88,22 +88,22 @@ The import stores the version of the harness for each run, if the trace or a `{v
 | Format | Recorded inside the file | Has a result | Checked with |
 |---|---|---|---|
 | mini-swe-agent 1 | task, and the agent if the file has the settings of the run | no | 2,500 published runs |
-| mini-swe-agent 2 and 3 | agent, task | no | source code |
+| mini-swe-agent 2 and 3 | agent, task | no | files that 2.4.7 and 3.1.0 wrote |
 | List of messages, as OpenHands and others write it | nothing | no | 1,500 published runs of OpenHands |
 | OpenHands, first event log | nothing | no | 500 published runs |
-| OpenHands agent SDK, a folder `events/` or a list of events | nothing | no | source code |
+| OpenHands agent SDK, a folder `events/` or a list of events | nothing | no | files that 1.73.1 wrote |
 | OpenHands benchmarks, `output.jsonl` | agent, task | if the runs were evaluated | source code |
-| SWE-agent, `.traj` | nothing | no | source code |
-| Harbor, ATIF 1 and 2 | agent | in a [jobs folder](#runs-made-with-harbor) | source code, and the text of the standard |
+| SWE-agent, `.traj` | nothing | no | files that 1.1.0 wrote |
+| Harbor, ATIF 1 and 2 | agent | in a [jobs folder](#runs-made-with-harbor) | files that 0.32.0 wrote with Codex, Gemini CLI, mini-swe-agent, OpenCode, OpenHands SDK and Terminus 2 |
 | Claude Code, session files | agent | no | documentation, and Harbor's source code that reads them |
-| Codex, session files | agent | no | source code |
-| Inspect, `.eval` files and JSON logs | agent, task | if one scorer was used | source code |
-| [OpenTelemetry](opentelemetry.md), OTLP JSON | nothing | no | source code and documentation of the programs that write it |
+| Codex, session files | agent | no | files that 0.180.0 wrote |
+| Inspect, `.eval` files and JSON logs | agent, task | if one scorer was used | files that 0.3.299 wrote |
+| [OpenTelemetry](opentelemetry.md), OTLP JSON | nothing | no | files of 15 real programs |
 | [A format you can write yourself](#a-format-you-can-write-yourself) | everything | if you write one | its tests |
 
 A result is a score, or whether the run solved its task. If your format has none, [add scores to your runs](#add-scores-to-your-runs).
 
-"Source code" and "documentation" mean that we wrote the import of this format from them, and tested it with small files made by hand. We never tried it on files from real runs. It may refuse your file or read it wrongly. If so, please [report it](https://github.com/myselfadityaranjan/halbrand/issues).
+"Files that 1.1.0 wrote" means we ran that version of the program with a scripted fake model server so the calls of each run are known ([scripts](https://github.com/myselfadityaranjan/halbrand/tree/main/tests/real-traces)). "Source code" and "documentation" mean we wrote the import from them and tested it with small files made by hand. If your file is refused or read wrongly, please [report it](https://github.com/myselfadityaranjan/halbrand/issues).
 
 If the path does not name the harness, it gets the name that the file or its format says, such as `mini-swe-agent`. A list of messages and the first event log of OpenHands say none, so their layout needs `{harness}`. Traces of OpenTelemetry need `{harness}` and `{agent}`. If the path does not name the agent, it gets the name of the model in the file. Two files can name one model in two ways, such as `openai/gpt-5` and `azure/gpt-5`. These count as two agents, and the command warns.
 

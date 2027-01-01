@@ -187,14 +187,23 @@ def test_a_span_of_your_own_counts_by_its_attribute_and_not_by_its_name(tmp_path
     run, team, call, tool = re.findall(r"`([\w.]+)`", table)
     assert run == of_a_run
 
-    def span(number: int, above: int, says: dict[str, str], name: str = "x", **more: int) -> object:
+    def span(
+        number: int,
+        above: int,
+        says: dict[str, str],
+        name: str = "x",
+        *,
+        start: int | None = None,
+        end: int | None = None,
+        **more: int,
+    ) -> object:
         return {
             "traceId": f"{1:032x}",
             "spanId": f"{number:016x}",
             "parentSpanId": f"{above:016x}" if above else "",
             "name": name,
-            "startTimeUnixNano": str(number),
-            "endTimeUnixNano": str(100 - number),
+            "startTimeUnixNano": str(number if start is None else start),
+            "endTimeUnixNano": str(100 - number if end is None else end),
             "attributes": [{"key": key, "value": {"stringValue": says[key]}} for key in says],
             **more,
         }
@@ -209,7 +218,12 @@ def test_a_span_of_your_own_counts_by_its_attribute_and_not_by_its_name(tmp_path
         return [name for _, name in actions.tools]
 
     agent, shell = {kind: run}, {kind: call, tool: "shell"}
-    pair = [span(3, 2, agent), span(4, 3, shell), span(5, 2, agent), span(6, 5, shell)]
+    pair = [
+        span(3, 2, agent, start=3, end=40),
+        span(4, 3, shell, start=4, end=30),
+        span(5, 2, agent, start=50, end=90),
+        span(6, 5, shell, start=55, end=80),
+    ]
     # An agent asks a server, which makes a call.
     request = [span(1, 0, agent), span(3, 2, {}, kind=2), span(4, 3, shell)]
     # What the new span is, the span above it, the other spans, and the calls that count then.
@@ -219,5 +233,9 @@ def test_a_span_of_your_own_counts_by_its_attribute_and_not_by_its_name(tmp_path
         (call, 1, request, ["ask"]),
     ]:
         assert tools(span(2, above, {kind: value, tool: "ask"}), *others) == expected
-        with pytest.raises(hb.TracesError):
-            tools(span(2, above, {}, name=value), *others)
+        if value == call:
+            # Without the attribute, span 2 is not treated as the tool call "ask".
+            assert tools(span(2, above, {}, name=value), *others) == ["shell"]
+        else:
+            with pytest.raises(hb.TracesError):
+                tools(span(2, above, {}, name=value), *others)

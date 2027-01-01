@@ -418,7 +418,7 @@ fn one_of_something_is_worded_as_one() {
     assert_eq!(
         said(1),
         [
-            "Ignored 1 file that Halbrand cannot read as traces: notes0.txt",
+            "Ignored 1 file in which Halbrand finds no run: notes0.txt",
             "Warning: 1 Harbor trial has no usable result.json, so it is not in the study, because \
              nothing says what ran, for example job/cut0/config.json.",
             "Warning: 1 file with traces does not fit the layout harbor, so it is not in the \
@@ -430,7 +430,7 @@ fn one_of_something_is_worded_as_one() {
     assert_eq!(
         said(2),
         [
-            "Ignored 2 files that Halbrand cannot read as traces: notes0.txt, notes1.txt",
+            "Ignored 2 files in which Halbrand finds no run: notes0.txt, notes1.txt",
             "Warning: 2 Harbor trials have no usable result.json, so they are not in the study, \
              because nothing says what ran, for example job/cut0/config.json.",
             "Warning: 2 files with traces do not fit the layout harbor, so they are not in the \
@@ -647,11 +647,12 @@ fn pokes() -> Vec<(&'static str, String)> {
     let harbor_call = json!({"function_name": "poke", "arguments": nothing});
     let harbor_step = json!({"source": "agent", "tool_calls": [harbor_call]});
     let span = json!({"traceId": "a".repeat(32), "spanId": "a".repeat(16), "name": "poke",
-    "startTimeUnixNano": "1", "attributes": [
+    "startTimeUnixNano": "1", "endTimeUnixNano": "2", "parentSpanId": "b".repeat(16),
+    "attributes": [
         {"key": "codex.tool.phase", "value": {"stringValue": "dispatch"}}
     ]});
-    let question = json!({"traceId": "a".repeat(32), "spanId": "b".repeat(16),
-        "name": "run_sampling_request", "startTimeUnixNano": "1"});
+    let turn = json!({"traceId": "a".repeat(32), "spanId": "b".repeat(16),
+        "name": "session_task.turn", "startTimeUnixNano": "1", "endTimeUnixNano": "2"});
     vec![
         (
             "own",
@@ -699,7 +700,7 @@ fn pokes() -> Vec<(&'static str, String)> {
                 json!({"type": "response_item", "payload": {"type": "poke_call"}}),
             ]),
         ),
-        ("otel", json!({"resourceSpans": [{"scopeSpans": [{"spans": [span, question]}]}]}).to_string()),
+        ("otel", json!({"resourceSpans": [{"scopeSpans": [{"spans": [span, turn]}]}]}).to_string()),
     ]
 }
 

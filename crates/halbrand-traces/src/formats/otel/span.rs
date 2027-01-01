@@ -6,11 +6,12 @@ use serde_json::{Map, Value};
 
 use super::names::{
     Form, InEvent, Name, Sign, ToolCall, ARGUMENTS, ARGUMENTS_IN_EVENT, CUT, ENTITY, ERROR,
-    ERROR_IN_EVENT, HANDOFF, INSTANCE, LONGEST_NAME, OF_MODEL_CALLS, OPERATION, PACKED, SERVICE,
-    TOOL, TOOL_IN_SPAN,
+    ERROR_IN_EVENT, HANDOFF, INSTANCE, OF_MCP, OF_MODEL_CALLS, OPERATION, PACKED, SERVICE, TOOL,
+    TOOL_IN_SPAN,
 };
 use crate::fields::{optional, optional_list, text};
 use crate::json::parse_json;
+use crate::tools::UNNAMED;
 use crate::trace::TraceError;
 
 /// How many lists and objects inside each other are read: what packs the arguments, the arguments
@@ -18,9 +19,8 @@ use crate::trace::TraceError;
 const DEEPEST_ARGUMENT: usize = 3;
 /// The status of a span that ended with an error, as a number and as its name.
 const FAILED: (u8, &str) = (2, "STATUS_CODE_ERROR");
-/// The kinds of spans that a server and a client wrote.
+/// The kind of a span that a server wrote.
 const SERVER: (u8, &str) = (2, "SPAN_KIND_SERVER");
-const CLIENT: (u8, &str) = (3, "SPAN_KIND_CLIENT");
 /// The flag of a span whose parent is known to be in another program.
 const REMOTE_PARENT: u64 = 0x200;
 
@@ -29,16 +29,14 @@ pub(super) struct Span<'a> {
     pub trace: u128,
     pub id: u64,
     pub parent: Option<u64>,
-    /// Whether the parent is known to be a span of another program.
-    pub has_remote_parent: bool,
+    /// Whether another program asked for this, so that the parent can be missing.
+    pub is_from_outside: bool,
     pub name: &'a str,
     /// In nanoseconds since 1970.
     pub start: Option<u64>,
     pub end: Option<u64>,
     /// Whether a server wrote the span, about something that another program asked for.
     pub is_of_server: bool,
-    /// Whether it is about something that the program asked a server for.
-    pub is_of_client: bool,
     /// Whether the program left out attributes, because there were too many.
     pub has_lost_attributes: bool,
     has_failed: bool,
@@ -46,20 +44,26 @@ pub(super) struct Span<'a> {
     events: &'a [Value],
     /// The name of the program that the span comes from.
     pub service: Option<&'a str>,
-    /// The number of that program, and whether it says which of its instances it is.
+    /// The number of that program.
     pub program: usize,
-    pub names_instance: bool,
     /// The library that wrote the span.
     pub written_by: Option<&'a str>,
+    /// Interned number of `written_by` so cross-span library comparisons are O(1).
+    pub library: usize,
+    /// Whether that library records what a client or a server of MCP does.
+    pub is_from_mcp: bool,
 }
 
 /// The number of each program, by its name and by what tells its instances apart.
 pub(super) type Programs<'a> = HashMap<[Option<&'a str>; 3], usize>;
+/// The interned number of each instrumentation library scope name.
+pub(super) type Libraries<'a> = HashMap<Option<&'a str>, usize>;
 
 /// Reads all spans of one export, which is a file or a line of it.
 pub(super) fn read_spans<'a>(
     export: &'a Value,
     programs: &mut Programs<'a>,
+    libraries: &mut Libraries<'a>,
     spans: &mut Vec<Span<'a>>,
 ) -> Result<(), TraceError> {
     for of_resource in optional_list(export, "resourceSpans")? {
@@ -73,7 +77,10 @@ pub(super) fn read_spans<'a>(
         let program = programs.entry([service, instance, host]).or_insert(number);
         for of_scope in optional_list(of_resource, "scopeSpans")? {
             let written_by = of_scope.pointer("/scope/name").and_then(Value::as_str);
-            let written_by = written_by.filter(|name| (1..=LONGEST_NAME).contains(&name.len()));
+            let written_by = written_by.filter(|name| !name.is_empty());
+            let lib_number = libraries.len();
+            let library = *libraries.entry(written_by).or_insert(lib_number);
+            let is_from_mcp = written_by.is_some_and(|name| name.contains(OF_MCP));
             for span in optional_list(of_scope, "spans")? {
                 let has_parent = match span.get("parentSpanId") {
                     None | Some(Value::Null) => false,
@@ -83,19 +90,17 @@ pub(super) fn read_spans<'a>(
                     true => Some(id(span, "parentSpanId", 16)? as u64),
                     false => None,
                 };
+                let flags = span.get("flags").and_then(Value::as_u64).unwrap_or(0);
+                let is_of_server = is_one(span.get("kind"), SERVER);
                 spans.push(Span {
                     trace: id(span, "traceId", 32)?,
                     id: id(span, "spanId", 16)? as u64,
                     parent,
-                    has_remote_parent: span
-                        .get("flags")
-                        .and_then(Value::as_u64)
-                        .is_some_and(|flags| flags & REMOTE_PARENT != 0),
+                    is_from_outside: is_of_server || flags & REMOTE_PARENT != 0,
                     name: span.get("name").and_then(Value::as_str).unwrap_or_default(),
                     start: above_zero(span, "startTimeUnixNano"),
                     end: above_zero(span, "endTimeUnixNano"),
-                    is_of_server: is_one(span.get("kind"), SERVER),
-                    is_of_client: is_one(span.get("kind"), CLIENT),
+                    is_of_server,
                     has_lost_attributes: optional(span, "droppedAttributesCount")
                         .is_some_and(|count| *count != 0 && count != "0"),
                     has_failed: is_one(span.pointer("/status/code"), FAILED),
@@ -103,8 +108,9 @@ pub(super) fn read_spans<'a>(
                     events: optional_list(span, "events")?,
                     service,
                     program: *program,
-                    names_instance: instance.or(host).is_some(),
                     written_by,
+                    library,
+                    is_from_mcp,
                 });
             }
         }
@@ -211,19 +217,17 @@ impl<'a> Span<'a> {
             Sign::Operation(value) => operation() == Some(value),
             Sign::OperationStart(start) => operation().is_some_and(|name| name.starts_with(start)),
             Sign::Attribute(name, value) => self.text(name) == Some(value),
+            Sign::AttributeStart(name, start) => self
+                .text(name)
+                .is_some_and(|value| value.starts_with(start)),
             Sign::Span(name) => self.name == name,
-            Sign::SpanLike(start, end) => self.name.starts_with(start) && self.name.ends_with(end),
+            Sign::SpanStart(start) => self.name.starts_with(start),
+            Sign::SpanEnd(end) => self.name.ends_with(end),
         }
     }
 
-    pub fn is_written_by(&self, libraries: &[Name]) -> bool {
-        let mut names = libraries.iter().map(|(name, _)| *name);
-        names.any(|name| self.written_by == Some(name))
-    }
-
-    /// Whether another program asked for this.
-    pub fn is_from_outside(&self) -> bool {
-        self.has_remote_parent || self.is_of_server
+    pub fn shows_any(&self, signs: &[(Sign, &str)]) -> bool {
+        signs.iter().any(|(sign, _)| self.shows(*sign))
     }
 
     /// Whether the span has an attribute that only a question to a model has.
@@ -232,11 +236,7 @@ impl<'a> Span<'a> {
             .attributes
             .iter()
             .filter_map(|a| a.get("key")?.as_str());
-        names.any(|name| {
-            OF_MODEL_CALLS
-                .iter()
-                .any(|(start, _)| name.starts_with(start))
-        })
+        names.any(|name| name.starts_with(OF_MODEL_CALLS.0))
     }
 
     /// The name of the tool that the span is a call of.
@@ -250,16 +250,22 @@ impl<'a> Span<'a> {
             let after = words.find_map(|(words, _)| Some(self.name.split_once(words)?.1));
             after?.split_whitespace().next()
         };
-        let handoff = || self.name.starts_with(HANDOFF.0).then_some(HANDOFF.0);
+        let handoff = || self.name.contains(HANDOFF.0).then_some(HANDOFF.0);
         named.or_else(of_span).or_else(in_span).or_else(handoff)
     }
 
     /// The error that the span ended with. It is empty if the span does not name it.
     pub fn error(&self) -> Option<&'a str> {
-        // The ones before the last did not end it.
-        let in_event = || self.in_events(ERROR_IN_EVENT).last().and_then(as_text);
-        let unnamed = || self.has_failed.then(|| in_event().unwrap_or_default());
+        let unnamed = || {
+            self.has_failed
+                .then(|| self.exception().unwrap_or_default())
+        };
         self.text(ERROR).or_else(unnamed)
+    }
+
+    /// The last exception that the span recorded, also if it does not count as failed.
+    pub fn exception(&self) -> Option<&'a str> {
+        self.in_events(ERROR_IN_EVENT).last().and_then(as_text)
     }
 
     /// The arguments of a call, unless they are not there, were cut or cannot be read.
@@ -273,23 +279,26 @@ impl<'a> Span<'a> {
         if mark.is_some_and(|mark| plain(mark, 0) != Value::Bool(false)) {
             return None;
         }
+        let only = |name: &str, text: &str| Map::from_iter([(name.to_owned(), text.into())]);
+        let all = || object(plain(value, DEEPEST_ARGUMENT)).map(|all| self.unpacked(all));
         match form {
-            Form::All => {
-                let arguments = object(plain(value, DEEPEST_ARGUMENT))?;
-                unpacked(name, arguments)
-            }
-            Form::AllOrIn(field) => {
-                let mut arguments = object(plain(value, DEEPEST_ARGUMENT))?;
-                match arguments.len() {
-                    1 if arguments.contains_key(field) => object(arguments.remove(field)?),
-                    _ => Some(arguments),
-                }
-            }
+            Form::All => all(),
+            Form::AllOrText => all().or_else(|| as_text(value).map(|text| only(UNNAMED, text))),
             Form::One(argument, longest) => {
                 let text = as_text(value).filter(|text| text.chars().count() < longest)?;
-                Some(Map::from_iter([(argument.to_owned(), text.into())]))
+                Some(only(argument, text))
             }
         }
+    }
+
+    /// The arguments themselves, if the library packs them into another object.
+    fn unpacked(&self, all: Map<String, Value>) -> Map<String, Value> {
+        let mut packed = PACKED.iter();
+        let places = packed.find(|(library, ..)| self.written_by == Some(library));
+        let all = Value::Object(all);
+        let mut places = places.into_iter().flat_map(|(_, places, _)| *places);
+        let inside = places.find_map(|place| object(all.pointer(place)?.clone()));
+        inside.or_else(|| object(all)).unwrap_or_default()
     }
 
     fn arguments_in_event(&self) -> Option<Map<String, Value>> {
@@ -304,19 +313,5 @@ impl<'a> Span<'a> {
             let attributes = event.get("attributes")?.as_array()?;
             find(attributes, attribute).next()
         })
-    }
-}
-
-/// The arguments themselves, if the attribute packs them into another object.
-fn unpacked(attribute: &str, mut arguments: Map<String, Value>) -> Option<Map<String, Value>> {
-    let mut packed = PACKED.iter();
-    let fields = packed.find_map(|(name, mark, fields, _)| {
-        (*name == attribute && arguments.contains_key(*mark)).then_some(*fields)
-    });
-    match fields {
-        None => Some(arguments),
-        Some(fields) => fields
-            .iter()
-            .find_map(|field| object(arguments.remove(*field)?)),
     }
 }
