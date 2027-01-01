@@ -130,6 +130,7 @@ pub struct FitTrials<'a> {
     evidence: Evidence<'a>,
     agents: Vec<String>,
     labels: Vec<usize>,
+    runners: Vec<Option<String>>,
 }
 
 impl<'a> FitTrials<'a> {
@@ -151,11 +152,16 @@ impl<'a> FitTrials<'a> {
             .iter()
             .filter_map(|n| agents.binary_search(n).ok())
             .collect();
+        let runners = trials
+            .iter()
+            .map(|t| t.record.condition("runner").map(str::to_string))
+            .collect();
         let views = trials.iter().map(|t| &t.view).collect();
         Ok(Self {
             evidence: Evidence::collect(views)?.ok_or(HollinError::NoFitTrials)?,
             agents: agents.into_iter().map(str::to_string).collect(),
             labels,
+            runners,
         })
     }
 
@@ -184,7 +190,11 @@ impl Model {
                 let tree = Tree::grow(&x, labels, classes, seed, stop);
                 Some(Scorer::Tree(tree))
             }
-            EstimatorName::SingleFeature | EstimatorName::Logistic if classes < 2 => {
+            EstimatorName::SingleFeature
+            | EstimatorName::Logistic
+            | EstimatorName::ResidualLogistic
+                if classes < 2 =>
+            {
                 return Err(HollinError::OneAgent {
                     estimator: name.as_str(),
                     agent: trials.agents.join(""),
@@ -195,16 +205,27 @@ impl Model {
                 let linear = LinearModel::fit(&x, labels, classes, stop)?;
                 Some(Scorer::Linear(linear))
             }
+            EstimatorName::ResidualLogistic => {
+                let residualized = residualize_by_runner(&x, &trials.runners);
+                let linear = LinearModel::fit(&residualized, labels, classes, stop)?;
+                Some(Scorer::Linear(linear))
+            }
         };
         if stop.load(Ordering::Relaxed) {
             return Err(HollinError::Stopped);
         }
         let rule = match scorer {
-            Some(scorer) => Rule::Scores {
-                scorer,
-                limits: ScoreLimits::default(),
-                reference: Some(Reference::fit(&x)),
-            },
+            Some(scorer) => {
+                let reference = match name {
+                    EstimatorName::ResidualLogistic => Reference::fit_classes(&x, labels, classes),
+                    _ => Reference::fit(&x),
+                };
+                Rule::Scores {
+                    scorer,
+                    limits: ScoreLimits::default(),
+                    reference: Some(reference),
+                }
+            }
             None => Rule::Cells(CellTable::count(&trials.evidence, labels, classes)),
         };
         Ok(Self {
@@ -234,7 +255,12 @@ impl Model {
                 let truths = known.iter().map(|t| truth(t));
                 let known: Vec<_> = scored.into_iter().zip(truths).collect();
                 let outsiders = self.score(outsiders.iter().map(|t| &t.view).collect())?;
-                let (chosen, verdict) = ScoreLimits::calibrate(&known, &outsiders, rules);
+                let (chosen, verdict) = match self.name {
+                    EstimatorName::ResidualLogistic => {
+                        ScoreLimits::calibrate_adaptive(&known, &outsiders, rules)
+                    }
+                    _ => ScoreLimits::calibrate(&known, &outsiders, rules),
+                };
                 if let Rule::Scores { limits, .. } = &mut self.rule {
                     *limits = chosen;
                 }
@@ -450,6 +476,10 @@ impl Model {
             if let Some(reference) = &gate.reference {
                 check_finite("centre", &reference.centre, columns)?;
                 check_scales("std", &reference.std, columns)?;
+                for class_ref in &reference.per_class {
+                    check_finite("per_class.centre", &class_ref.centre, columns)?;
+                    check_scales("per_class.std", &class_ref.std, columns)?;
+                }
             }
             Rule::Scores {
                 scorer,
@@ -488,10 +518,50 @@ fn read_scorer(
                 linear: take(state, "linear")?,
             }
         }
-        EstimatorName::Logistic | EstimatorName::CellPurity => {
+        EstimatorName::Logistic | EstimatorName::ResidualLogistic | EstimatorName::CellPurity => {
             Scorer::Linear(take(state, "linear")?)
         }
     })
+}
+
+/// Centers each feature within its training runner group (when at least 2 distinct runners with
+/// >= 2 fit rows exist) so linear weights emphasize runner-invariant agent differences.
+fn residualize_by_runner(
+    x: &halbrand_math::Matrix,
+    runners: &[Option<String>],
+) -> halbrand_math::Matrix {
+    use std::collections::BTreeMap;
+    let cols = x.columns();
+    let mut sums: BTreeMap<&str, (usize, Vec<f64>)> = BTreeMap::new();
+    for (row, runner) in x.rows().zip(runners) {
+        if let Some(name) = runner.as_deref() {
+            let entry = sums.entry(name).or_insert_with(|| (0, vec![0.0; cols]));
+            entry.0 += 1;
+            for (acc, &v) in entry.1.iter_mut().zip(row) {
+                *acc += v;
+            }
+        }
+    }
+    let multi_runner = sums.values().filter(|(n, _)| *n >= 2).count() >= 2;
+    if !multi_runner {
+        return x.clone();
+    }
+    let means: BTreeMap<&str, Vec<f64>> = sums
+        .into_iter()
+        .filter(|(_, (n, _))| *n >= 2)
+        .map(|(k, (n, s))| (k, s.into_iter().map(|v| v / n as f64).collect()))
+        .collect();
+    let rows: Vec<Vec<f64>> = x
+        .rows()
+        .zip(runners)
+        .map(
+            |(row, runner)| match runner.as_deref().and_then(|r| means.get(r)) {
+                Some(mu) => row.iter().zip(mu).map(|(v, m)| v - m).collect(),
+                None => row.to_vec(),
+            },
+        )
+        .collect();
+    halbrand_math::Matrix::from_rows(cols, rows)
 }
 
 /// Moves one field out of a JSON object.

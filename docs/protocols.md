@@ -19,6 +19,7 @@ This page explains what `halbrand fit`, `halbrand test` and `halbrand compare` d
 | Model | How it scores an agent |
 | --- | --- |
 | `logistic` | By logistic regression on all numbers of the view, with an L2 penalty. |
+| `residual_logistic` | By logistic regression trained on per-harness mean-centered features, paired with class-conditional Mahalanobis OOD distance and adaptive threshold/margin calibration. |
 | `white_tree` | By a decision tree with at most five levels and at least three runs in each leaf. |
 | `single_feature` | By logistic regression on the one number that separates the training runs best. |
 | `cell_purity` | By the agent's share among training runs that have exactly the same [key](concepts.md#key). |

@@ -60,7 +60,18 @@ fn recording(numbers: &mut Numbers) -> Vec<ObservationRecord> {
 #[test]
 fn a_changed_number_needs_a_new_revision() {
     let mut numbers = Numbers(111);
-    let mut keys = String::new();
+    let mut keys_v12 = String::new();
+    let mut keys_all = String::new();
+    let existing = [
+        ViewKind::CountsV1,
+        ViewKind::CountsBitV1,
+        ViewKind::OrderV1,
+        ViewKind::PathV1,
+        ViewKind::TimingV1,
+        ViewKind::PointerV1,
+        ViewKind::ScrollV1,
+        ViewKind::TypingV1,
+    ];
     for _ in 0..500 {
         let events = recording(&mut numbers);
         for cutoff_ms in [500, 3000] {
@@ -68,17 +79,28 @@ fn a_changed_number_needs_a_new_revision() {
             for view in ViewKind::ALL {
                 let found = extract_view(&replay, view, &ExtractOptions::default()).unwrap();
                 let key = (found.exact_key, found.input_key, found.state, found.reason);
-                keys += &format!("{key:?}\n");
+                let line = format!("{key:?}\n");
+                if existing.contains(&view) {
+                    keys_v12 += &line;
+                }
+                keys_all += &line;
             }
         }
     }
     assert_eq!(
-        (GIL_EXTRACTOR_REVISION, sha256_hex(keys.as_bytes()).as_str()),
+        (
+            GIL_EXTRACTOR_REVISION,
+            sha256_hex(keys_v12.as_bytes()).as_str()
+        ),
         (
             "gil-1.2.0",
             "96b089bca1ef72a4aa2499ebb336f5d6c66d834149239f38e71bedeaf026522e"
         ),
-        "a view returns other numbers or keys than before: raise GIL_EXTRACTOR_REVISION and \
-         update this pair"
+        "an existing view returns other numbers or keys than before: raise GIL_EXTRACTOR_REVISION"
+    );
+    assert_eq!(
+        sha256_hex(keys_all.as_bytes()).as_str(),
+        "70b4a610d313d3bcb336b5428d589c6f2d30cdff19d9b48a25114c81fe0cc179",
+        "a new view changed its output; update the combined digest"
     );
 }

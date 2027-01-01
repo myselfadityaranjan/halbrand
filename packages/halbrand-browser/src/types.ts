@@ -52,7 +52,10 @@ export type ViewName =
   | "timing_v1"
   | "pointer_v1"
   | "scroll_v1"
-  | "typing_v1";
+  | "typing_v1"
+  | "rhythm_v1"
+  | "ngrams_v1"
+  | "trajectory_v1";
 
 export interface ObservationRecord {
   trial_id: string;

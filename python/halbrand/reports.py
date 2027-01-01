@@ -54,7 +54,9 @@ WarningCode = Literal[
 ]
 ReasonLeftOut = Literal["no_label", "labelled_after_test", "agent_in_other_part", "by_split_table"]
 LimitedStep = Literal["audit", "fit", "evaluation"]
-EstimatorName = Literal["majority", "single_feature", "cell_purity", "logistic", "white_tree"]
+EstimatorName = Literal[
+    "majority", "single_feature", "cell_purity", "logistic", "residual_logistic", "white_tree"
+]
 InputKind = Literal["feature_vector", "exact_key"]
 FrontierStatus = Literal["exact", "unresolved"]
 FrontierPointStatus = Literal["exact", "impossible", "unresolved"]

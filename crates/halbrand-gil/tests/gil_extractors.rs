@@ -778,7 +778,15 @@ fn some_views_need_real_times_and_some_the_vocabulary() {
     };
     let timed = ["timing_v1", "scroll_v1", "typing_v1"];
     assert_eq!(those_that(ViewKind::measures_time), json!(timed));
-    let listed = ["counts_v1", "counts_bit_v1", "order_v1", "path_v1"];
+    let listed = [
+        "counts_v1",
+        "counts_bit_v1",
+        "order_v1",
+        "path_v1",
+        "rhythm_v1",
+        "ngrams_v1",
+        "trajectory_v1",
+    ];
     assert_eq!(those_that(ViewKind::uses_vocabulary), json!(listed));
 }
 

@@ -28,6 +28,8 @@ pub enum EstimatorName {
     CellPurity,
     /// Logistic regression on all features.
     Logistic,
+    /// Logistic regression trained on per-runner residualized features to neutralize harness shifts.
+    ResidualLogistic,
     /// A small decision tree.
     WhiteTree,
 }
@@ -53,11 +55,12 @@ impl ModelInput {
 
 impl EstimatorName {
     /// Every kind of model.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Majority,
         Self::SingleFeature,
         Self::CellPurity,
         Self::Logistic,
+        Self::ResidualLogistic,
         Self::WhiteTree,
     ];
 
@@ -68,6 +71,7 @@ impl EstimatorName {
             Self::SingleFeature => "single_feature",
             Self::CellPurity => "cell_purity",
             Self::Logistic => "logistic",
+            Self::ResidualLogistic => "residual_logistic",
             Self::WhiteTree => "white_tree",
         }
     }

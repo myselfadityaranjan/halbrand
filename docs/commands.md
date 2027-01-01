@@ -219,8 +219,8 @@ Usage: `halbrand fit [OPTIONS] <STUDY>`
 | Argument or option | Default | Meaning |
 | --- | --- | --- |
 | `<STUDY>` | required | The folder of the study. |
-| `--model <MODEL>` | `logistic` | The model to use unless the challenger does better: `majority`, `single_feature`, `cell_purity`, `logistic` or `white_tree`. |
-| `--challenger <MODEL>` | `white_tree` | A second model to compare it with: `majority`, `single_feature`, `cell_purity`, `logistic` or `white_tree`, or `none`. |
+| `--model <MODEL>` | `logistic` | The model to use unless the challenger does better: `majority`, `single_feature`, `cell_purity`, `logistic`, `residual_logistic` or `white_tree`. |
+| `--challenger <MODEL>` | `white_tree` | A second model to compare it with: `majority`, `single_feature`, `cell_purity`, `logistic`, `residual_logistic` or `white_tree`, or `none`. |
 | `--allow-negative-control` | off | Train even if a model could learn the harness instead of the agent. The result is labelled as such. |
 | `--json` | off | Print the full report as JSON. |
 
@@ -240,7 +240,7 @@ Usage: `halbrand test [OPTIONS] <STUDY>`
 | Argument or option | Default | Meaning |
 | --- | --- | --- |
 | `<STUDY>` | required | The folder of the study, after `halbrand fit`. |
-| `--model <MODEL>` | all that were trained | Score this model alone: `majority`, `single_feature`, `cell_purity`, `logistic` or `white_tree`. |
+| `--model <MODEL>` | all that were trained | Score this model alone: `majority`, `single_feature`, `cell_purity`, `logistic`, `residual_logistic` or `white_tree`. |
 | `--json` | off | Print the full report as JSON. |
 
 The study keeps the report in `report/evaluation.json`.

@@ -262,10 +262,10 @@ Arguments:
 Options:
       --model <MODEL>           The model to use unless the challenger does better [default:
                                 logistic] [possible values: majority, single_feature,
-                                cell_purity, logistic, white_tree]
+                                cell_purity, logistic, residual_logistic, white_tree]
       --challenger <MODEL>      A second model to compare it with, or `none` [default:
                                 white_tree] [possible values: majority, single_feature,
-                                cell_purity, logistic, white_tree, none]
+                                cell_purity, logistic, residual_logistic, white_tree, none]
       --allow-negative-control  Train even if a model could learn the harness instead of the
                                 agent. The result is labelled as such
       --json                    Print the full report as JSON
@@ -283,7 +283,8 @@ Arguments:
 
 Options:
       --model <MODEL>  Score this model alone, not all that were trained [possible values:
-                       majority, single_feature, cell_purity, logistic, white_tree]
+                       majority, single_feature, cell_purity, logistic, residual_logistic,
+                       white_tree]
       --json           Print the full report as JSON
   -h, --help           Print help
 

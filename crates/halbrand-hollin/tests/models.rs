@@ -553,6 +553,6 @@ fn estimator_names_are_checked() {
     assert_eq!(
         error.to_string(),
         "unknown estimator 'forest'; expected one of: majority, single_feature, cell_purity, \
-         logistic, white_tree"
+         logistic, residual_logistic, white_tree"
     );
 }

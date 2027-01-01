@@ -24,6 +24,9 @@ VIEWS = [
     "pointer_v1",
     "scroll_v1",
     "typing_v1",
+    "rhythm_v1",
+    "ngrams_v1",
+    "trajectory_v1",
 ]
 KINDS = ["read", "open", "point", "wait", "other"] + ["pointer_move", "scroll", "key_press"] * 3
 MODES = ["mouse_keyboard"] * 8 + ["touch", "pen", "programmatic", "assisted", "unknown"]
@@ -203,7 +206,9 @@ def test_descriptions_and_errors_are_the_same(tmp_path: Path) -> None:
             (name, trials, request) for name in ("extract_features_json", "replay_and_extract_json")
         ]
     results = assert_same(tmp_path, calls)
-    assert ["error" in result for result in results] == [False] * 24 + [True] * 9 + [False] * 2
+    assert ["error" in result for result in results] == [False] * (len(VIEWS) * len(SETTINGS)) + [
+        True
+    ] * 9 + [False] * 2
     assert not any("text of a page" in result.get("error", "") for result in results)
 
 

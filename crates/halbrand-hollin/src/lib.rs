@@ -28,7 +28,10 @@ pub use compare::{
 };
 pub use error::{HollinError, HollinResult};
 pub use estimator::{EstimatorName, ModelInput};
-pub use gate::{Calibration, GateRules, GateStatus, LimitCheck, Named, ScoreLimits, Scored};
+pub use gate::{
+    Calibration, ClassReference, GateRules, GateStatus, LimitCheck, Named, Reference, ScoreLimits,
+    Scored,
+};
 pub use model::{Decision, FitTrials, GateReport, Model, Reason, RuleReport};
 pub use scorecard::{
     AgentScore, JointSuccess, KnownScore, LeftOutTrial, Outcome, OutsiderScore, PairedSensitivity,

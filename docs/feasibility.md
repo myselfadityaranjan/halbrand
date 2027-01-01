@@ -32,7 +32,7 @@ name.
 
 order_v1@10 is worth a test on fresh data: some rule that reads its numbers does what was asked.
   It completes 20 of 40 blocks and names 0 of 80 usable outsiders. Models to try: logistic,
-  single_feature, white_tree.
+  residual_logistic, single_feature, white_tree.
   A pass only means that failure is not certain. It does not promise a good model.
   None of 19 tables with shuffled names passes. Of the 119 keys that the rule names, 18 occur in
   more than one block.

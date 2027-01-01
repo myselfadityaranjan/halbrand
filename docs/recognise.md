@@ -138,7 +138,7 @@ halbrand audit nine.hb --max-known-errors 20 --target 10
 order_v1@800 is worth a test on fresh data: some rule that reads its numbers does what was
 asked.
   It completes 10 of 20 blocks and names 0 of 60 usable outsiders. Models to try: logistic,
-  single_feature, white_tree.
+  residual_logistic, single_feature, white_tree.
   A pass only means that failure is not certain. It does not promise a good model.
   None of 19 tables with shuffled names passes. Of the 32 keys that the rule names, 32 occur in
   more than one block.
