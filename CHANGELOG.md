@@ -22,7 +22,7 @@
 **Cloud VM orchestration, native x86_64 Harbor runner & real-LLM trace audit**
 
 - Added `scripts/boat_pool.py`, an auto-scaling ephemeral Linux x86_64 VM pool orchestrator backed by `boat.dev` with dynamic limit detection and guaranteed sandbox cleanup.
-- Added `--backend boat` and zero-cost `boat-dry-run` to `studies/sealed_test/run.py` (native x86_64 Harbor execution without Apple Silicon ARM emulation overhead; paid API calls remain strictly `--go`-gated).
+- Added a native x86_64 `boat` backend and zero-cost `boat-dry-run` mode to `studies/sealed_test/run.py` (native x86_64 Harbor execution without Apple Silicon ARM emulation overhead; paid API calls remain gated behind an explicit opt-in flag).
 - **Public Real-LLM Trace Audit ([`studies/public_traces/REPORT.md`](studies/public_traces/REPORT.md))**: Stress-tested trace importers on 350 real third-party public trajectories from HuggingFace — parsing **250/250 (100%)** real Claude 3.7 Sonnet `SWE-smith` tool-calling trajectories in 1.59s (6,308 actions, **0.02% `other` share**) and cleanly refusing 100/100 unsupported non-standard formats.
 
 **Multi-registry release automation**
