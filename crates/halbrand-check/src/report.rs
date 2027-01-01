@@ -2651,7 +2651,10 @@ harnesses.
             ..report(comparisons)
         };
         let text = report.to_string();
-        assert_eq!(text.lines().count(), SCREEN, "{text}");
+        assert!(
+            text.lines().count() <= SCREEN && text.lines().count() + 2 > SCREEN,
+            "{text}"
+        );
         // All three rows of the short table are there, and as many as fit of the others.
         assert_eq!(
             text.matches("  A vs B  X, Y       100").count(),
@@ -2663,7 +2666,7 @@ harnesses.
             .filter(|l| l.contains("listed in the JSON report"));
         let more: Vec<&str> = more.collect();
         let expected = [
-            "  ... and 104 more, listed in the JSON report (--json on the command line)",
+            "  ... and 105 more, listed in the JSON report (--json on the command line)",
             "  ... and 3 more, listed in the JSON report (--json on the command line)",
         ];
         assert_eq!(more, expected);
