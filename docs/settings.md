@@ -121,12 +121,4 @@ A study cannot mix steps and times. The views `timing_v1`, `scroll_v1` and `typi
 
 ## Settings that no command uses
 
-The file can also have a section `[continuity]`, with `recipe` and `claim` set to `enrolled_continuity`. No command can run such a study. [Is it still the same person?](continuity.md) shows what you can use from Python instead.
-
-| Setting | Type | Default | Allowed values | What it does |
-| --- | --- | --- | --- | --- |
-| `min_samples` | whole number | `3` | at least 1 | Fewest values that a feature needs in a session before it counts. |
-| `min_feature_overlap` | whole number | `1` | at least 1 | Fewest features that a session and a profile must have in common. |
-| `dev_false_match_limit` | number | `0.05` | 0 to 1 | Largest share of strangers that the chosen threshold may let in. |
-
-`claim` knows two more values that no study can use, `operator_mode` and `runner`.
+`recipe` and `claim` still accept `enrolled_continuity`, and `claim` accepts `operator_mode` and `runner`, so that old `study.toml` files fail with a clear explanation. No command can run such a study; [Is it still the same person?](continuity.md) shows what you can use from Python instead.

@@ -69,7 +69,6 @@ GateStatus = Literal[
     "no_calibration_outsiders",
     "no_threshold_met_outsider_limit",
     "no_threshold_beats_silence",
-    "not_used",
 ]
 SelectedBecause = Literal[
     "best_on_selection", "tied", "only_model", "no_selection_trials", "chosen_for_test"

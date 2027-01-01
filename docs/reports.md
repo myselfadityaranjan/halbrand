@@ -1495,7 +1495,7 @@ Some fields only have certain words as their value.
 
 ### `GateStatus`
 
-Whether a model [may give a name](protocols.md#when-a-model-may-give-a-name). With any value but `open` and `not_used`, it names nobody.
+Whether a model [may give a name](protocols.md#when-a-model-may-give-a-name). With any value but `open`, it names nobody.
 
 | Value | Meaning |
 | --- | --- |
@@ -1505,7 +1505,6 @@ Whether a model [may give a name](protocols.md#when-a-model-may-give-a-name). Wi
 | `no_calibration_outsiders` | No run of an outsider for calibration could be used. To study the listed agents alone, set `outside_candidate_test = false`. |
 | `no_threshold_met_outsider_limit` | Every choice of limits names too many outsiders. |
 | `no_threshold_beats_silence` | Under the limits that name few enough outsiders, its names are not right often enough. |
-| `not_used` | An old `cell_purity` model that was never checked. Train again. |
 
 ### `SelectedBecause`
 

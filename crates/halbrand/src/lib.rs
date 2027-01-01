@@ -135,7 +135,8 @@ pub mod reports {
     #[doc(inline)]
     pub use halbrand_check::{
         Answer, AtCutoff, Comparison as HarnessComparison, Estimate, HarnessEffect, LengthAlone,
-        NotCompared, Report as CheckFindings, ScoreComparison, ScoreVerdict, Verdict,
+        LostRuns, NotCompared, OutlyingScore, Report as CheckFindings, ScoreComparison,
+        ScoreVerdict, TooFewScores, Verdict, WholeRuns,
     };
     #[doc(inline)]
     pub use halbrand_estel::audit::{
@@ -187,8 +188,7 @@ pub mod reports {
 pub mod settings {
     #[doc(inline)]
     pub use halbrand_anor::{
-        AuditConfig, ClaimLevel, ContinuityConfig, ExtractConfig, GateConfig, PrivacyConfig,
-        RecipeKind, StudyConfig,
+        AuditConfig, ClaimLevel, ExtractConfig, GateConfig, PrivacyConfig, RecipeKind, StudyConfig,
     };
     #[doc(inline)]
     pub use halbrand_traces::Pattern;

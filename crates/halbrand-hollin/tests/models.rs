@@ -6,9 +6,7 @@ use std::sync::atomic::AtomicBool;
 
 use common::{easy_study, trial, trials, A, B};
 use halbrand_anor::{AssessmentState, FeatureView, PhysicalUnit, TerminalStatus};
-use halbrand_hollin::{
-    EstimatorName, FitTrials, GateRules, GateStatus, HollinError, Model, ModelInput, Trial,
-};
+use halbrand_hollin::{EstimatorName, FitTrials, GateRules, HollinError, Model, ModelInput, Trial};
 use halbrand_westfold::SplitRole::{Calibration, Fit, Test};
 use proptest::prelude::*;
 use serde_json::{json, Value};
@@ -534,30 +532,6 @@ fn malformed_model_files_are_refused() {
         let error = broken(name, &path, value);
         assert!(error.contains(complaint), "{path}: {error}");
     }
-}
-
-#[test]
-fn a_cell_purity_file_from_before_its_gate_existed_still_names() {
-    let study = easy_study();
-    let probe = trial("probe", Test, "A", &A);
-    let mut file = learn(EstimatorName::CellPurity, &study).to_json();
-    file["gate"] = json!({
-        "status": "not_calibrated", "min_top_score": 0.55, "min_margin_gap": 0.1,
-        "max_ood_z_distance": 4.5, "reference": null, "calibration": {
-            "known_trials": 16, "outsider_trials": 0, "correct": 0, "wrong": 0, "outsiders_named": 0,
-        },
-    });
-    let model = Model::from_json(file).unwrap();
-    assert_eq!(model.gate().status, GateStatus::NotUsed);
-    // It never applied the limits that these results come from.
-    assert_eq!(
-        model.gate().explain(),
-        "names agents without having been checked on outsiders, so train it again"
-    );
-    assert_eq!(
-        model.decide(&[&probe]).unwrap()[0].pred_label.as_deref(),
-        Some("A")
-    );
 }
 
 #[test]

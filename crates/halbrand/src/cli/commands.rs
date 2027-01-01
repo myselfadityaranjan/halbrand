@@ -217,7 +217,7 @@ fn compare_versions(args: args::Diff, stop: &StopSignal) -> Result {
     let progress = Progress::of("Comparing");
     let say = |percent| progress.say(percent);
     let report = diff(&args.old, &args.new, &options, &say).map_err(|error| match error {
-        Error::Check(error) if !chosen && error.to_string().ends_with("; choose one") => {
+        Error::Check(error @ halbrand_check::CheckError::SeveralAgents { .. }) if !chosen => {
             failed(format!("{error} with --agents OLD,NEW"))
         }
         other => other.into(),

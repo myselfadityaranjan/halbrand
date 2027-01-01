@@ -194,15 +194,18 @@ impl Version {
 fn agent(which: &'static str, runs: &[Run]) -> Result<String, CheckError> {
     let agents: BTreeSet<&str> = runs.iter().map(|r| r.agent.as_str()).collect();
     let names: Vec<String> = agents.iter().map(|agent| shown(agent)).collect();
-    let detail = match Vec::from_iter(agents)[..] {
-        [one] => return Ok(one.into()),
-        [] => "has no runs".into(),
-        _ => format!(
-            "holds runs of several agents ({}); choose one",
-            page::listed(&names)
-        ),
-    };
-    Err(CheckError::Version { which, detail })
+    match Vec::from_iter(agents)[..] {
+        [one] => Ok(one.into()),
+        [] => Err(CheckError::Version {
+            which,
+            detail: "has no runs".into(),
+        }),
+        ref many => Err(CheckError::SeveralAgents {
+            which,
+            agents: many.iter().map(|name| (*name).to_owned()).collect(),
+            listed: page::listed(&names),
+        }),
+    }
 }
 
 /// What is wrong with a run that has the right shape.

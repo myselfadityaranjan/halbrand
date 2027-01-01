@@ -1,9 +1,9 @@
 use halbrand_anor::{
     parse_study_toml, sha256_hex, validate_assignments, validate_label_trust, validate_observation,
     verify_bundle_compatibility, AnorError, AssignmentRecord, BundleCompatibilitySpec, ClaimLevel,
-    ClockDomain, ContinuityConfig, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit,
-    PlannedRole, QualityFlag, RecipeKind, RunManifest, TerminalStatus, ViewDescriptor,
-    WithdrawalLedger, DEFAULT_SEED,
+    ClockDomain, LabelRecord, LabelSource, ObservationRecord, PhysicalUnit, PlannedRole,
+    QualityFlag, RecipeKind, RunManifest, TerminalStatus, ViewDescriptor, WithdrawalLedger,
+    DEFAULT_SEED,
 };
 use std::collections::BTreeMap;
 
@@ -46,19 +46,6 @@ fn settings_that_are_left_out_have_the_documented_values() {
         (study.cutoffs(), study.cutoff_unit()),
         (&[500, 800][..], "ms")
     );
-
-    let own = with(STUDY, r#"recipe = "enrolled_continuity""#);
-    let own = with(&own, r#"claim = "enrolled_continuity""#);
-    let continuity = parse_study_toml(&with(&own, "[continuity]"))
-        .unwrap()
-        .continuity
-        .unwrap();
-    assert_eq!(
-        (continuity.min_samples, continuity.min_feature_overlap),
-        (3, 1)
-    );
-    assert_eq!(continuity.dev_false_match_limit, 0.05);
-    assert_eq!(continuity, ContinuityConfig::default());
 }
 
 #[test]
@@ -167,7 +154,6 @@ fn every_mistake_in_a_study_file_is_named() {
         (r#"primary = "counts_v1""#, "such as 'counts_v1@800'"),
         (continuity, "go together"),
         (r#"claim = "enrolled_continuity""#, "go together"),
-        ("[continuity]", "[continuity] applies only to"),
         (r#"vary = ["runner", "runner"]"#, "vary[1] is listed twice"),
         (r#"group_by = ["a\tb"]"#, "group_by[0] must be"),
         (
@@ -244,21 +230,6 @@ fn every_mistake_in_a_study_file_is_named() {
 
     let continuity = with(&with(STUDY, continuity), r#"claim = "enrolled_continuity""#);
     parse_study_toml(&continuity).unwrap();
-    for setting in ["min_samples", "min_feature_overlap"] {
-        let with_least = |least| with(&continuity, &format!("[continuity]\n{setting} = {least}"));
-        parse_study_toml(&with_least(1)).unwrap();
-        let error = parse_study_toml(&with_least(0)).expect_err(setting);
-        let expected = format!("continuity.{setting} must be at least 1");
-        assert!(error.to_string().contains(&expected), "{error}");
-    }
-    for limit in ["-0.1", "1.1", "nan"] {
-        let line = format!("[continuity]\ndev_false_match_limit = {limit}");
-        let error = parse_study_toml(&with(&continuity, &line)).expect_err(limit);
-        assert!(
-            error.to_string().contains("must be in [0.0, 1.0]"),
-            "{error}"
-        );
-    }
 }
 
 /// A study file can come from someone else, and an error is often shown in a terminal.
@@ -352,7 +323,7 @@ fn a_study_file_that_cannot_be_read_says_where_and_what_belongs_there() {
             "unknown field `x`, expected one of `version`, `recipe`, `claim`, \
                    `candidates`, `vary`, `group_by`, `views`, `cutoffs_ms`, `cutoffs_steps`, \
                    `primary`, `outside_candidate_test`, `seed`, `audit`, `extract`, `gate`, \
-                   `continuity`, `privacy`"
+                   `privacy`"
                 .into(),
         ),
     ];
@@ -404,8 +375,6 @@ fn no_error_about_a_study_file_repeats_a_value() {
         "extract.allowed_typing_modes",
         "gate",
         "gate.max_outsider_naming_rate",
-        "continuity",
-        "continuity.dev_false_match_limit",
         "privacy",
         "privacy.retention_days",
         "privacy.forbid_raw_content",

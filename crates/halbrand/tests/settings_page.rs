@@ -10,18 +10,14 @@ use tempfile::tempdir;
 
 const PAGE: &str = include_str!("../../../docs/settings.md");
 /// The sections of the file. The settings above them have none.
-const SECTIONS: [&str; 6] = ["", "extract", "audit", "gate", "privacy", "continuity"];
+const SECTIONS: [&str; 5] = ["", "extract", "audit", "gate", "privacy"];
 
 /// The smallest `study.toml` that can have this section, with these lines in it.
 fn study_toml(section: &str, lines: &[(&str, &str)]) -> String {
-    let (recipe, claim) = match section {
-        "continuity" => ("'enrolled_continuity'", "'enrolled_continuity'"),
-        _ => ("'agent'", "'model_family'"),
-    };
     let mut settings = BTreeMap::from([
         ("version", "1"),
-        ("recipe", recipe),
-        ("claim", claim),
+        ("recipe", "'agent'"),
+        ("claim", "'model_family'"),
         ("candidates", "['a', 'b']"),
         ("views", "['order_v1']"),
         ("cutoffs_ms", "[5]"),
@@ -51,7 +47,6 @@ struct Row {
 fn table(section: &str) -> Vec<Row> {
     let start = match section {
         "" => "\n## The study\n".to_owned(),
-        "continuity" => "a section `[continuity]`".to_owned(),
         _ => format!("\n## `[{section}]`"),
     };
     let lines = PAGE.split_once(&start).expect(&start).1.lines();
@@ -190,19 +185,13 @@ const ALLOWED: &[Allowed] = &[
     ("privacy", "retention_days", "at least 0", &["0", "1000"], &["-1"]),
     ("privacy", "allow_network_features", "`false`", &["false"], &["true"]),
     ("privacy", "forbid_raw_content", "`true`", &["true"], &["false"]),
-    ("continuity", "min_samples", "at least 1", &["1", "1000"], &["0"]),
-    ("continuity", "min_feature_overlap", "at least 1", &["1", "1000"], &["0"]),
-    ("continuity", "dev_false_match_limit", "0 to 1", &["0.0", "1.0"], &["-0.1", "1.1"]),
 ];
 
 #[test]
 fn a_study_takes_the_values_that_are_allowed_and_no_others() {
     let folder = tempdir().unwrap();
     let mut studies = 0;
-    let mut takes = |section: &str, text: &str| {
-        if section == "continuity" {
-            return parse_study_toml(text).is_ok();
-        }
+    let mut takes = |_section: &str, text: &str| {
         studies += 1;
         let path = folder.path().join(format!("{studies}.hb"));
         Study::create(path, text, NewStudy::default()).is_ok()
