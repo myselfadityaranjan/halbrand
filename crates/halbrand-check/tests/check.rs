@@ -1020,7 +1020,7 @@ fn versions_that_one_agent_hardly_used_for_the_same_tasks_are_not_compared() {
     let mut both = scored(100, ALIKE, 1);
     both.runs.retain(|run| {
         let task: usize = run.task[1..].parse().unwrap();
-        run.agent == "B" || task < 5 || (run.harness == "X") == (task % 2 == 0)
+        run.agent == "B" || task < 5 || (run.harness == "X") == task.is_multiple_of(2)
     });
     let report = ask(as_versions(both));
     assert_eq!(report.too_few_scores, []);
