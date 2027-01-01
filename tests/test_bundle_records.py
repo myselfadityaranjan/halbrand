@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import shutil
@@ -12,7 +13,6 @@ import subprocess
 import sys
 import textwrap
 import threading
-import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -505,22 +505,35 @@ def test_an_old_ledger_cannot_undo_what_came_later(tmp_path: Path) -> None:
 def interrupted_while_waiting(
     study: hb.Study, handler: Any, times: int, hold_s: float
 ) -> Iterator[None]:
-    """Another program holds the lock, and this one gets Ctrl-C a few times.
+    """Another program holds the lock, and this one gets Ctrl-C a few times once it says so.
 
     The other one lets go `hold_s` seconds after that, or once this one has stopped waiting.
     """
     fcntl = pytest.importorskip("fcntl")
     this_thread = threading.get_ident()
-    stopped_waiting = threading.Event()
+    says_so, stopped_waiting = threading.Event(), threading.Event()
+    heard = threading.Semaphore(0)
+
+    def hear(number: int, frame: Any) -> None:
+        heard.release()
+        handler(number, frame)
 
     def interrupt() -> None:
-        for _ in range(times):
-            time.sleep(0.1)
-            signal.pthread_kill(this_thread, signal.SIGINT)
+        if says_so.wait(60):
+            for _ in range(times):
+                signal.pthread_kill(this_thread, signal.SIGINT)
+                # Two that come close together are one.
+                heard.acquire(timeout=60)
         stopped_waiting.wait(hold_s)
         fcntl.flock(lock, fcntl.LOCK_UN)
 
-    before = signal.signal(signal.SIGINT, handler)
+    def note(_: logging.LogRecord) -> bool:
+        says_so.set()
+        return True
+
+    logger = logging.getLogger("halbrand")
+    logger.addFilter(note)
+    before = signal.signal(signal.SIGINT, hear)
     with (study.root / ".lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         other = threading.Thread(target=interrupt)
@@ -531,6 +544,7 @@ def interrupted_while_waiting(
             stopped_waiting.set()
             other.join()
             signal.signal(signal.SIGINT, before)
+            logger.removeFilter(note)
 
 
 def test_a_signal_does_not_stop_a_program_that_waits(tmp_path: Path) -> None:
@@ -540,7 +554,7 @@ def test_a_signal_does_not_stop_a_program_that_waits(tmp_path: Path) -> None:
     def note(number: int, _: Any) -> None:
         seen.append(number)
 
-    with interrupted_while_waiting(study, note, times=2, hold_s=0.1):
+    with interrupted_while_waiting(study, note, times=2, hold_s=0):
         study.bundle.write_model("m", {"a": 1}, sources=["b0/A/X"])
     assert seen == [signal.SIGINT] * 2
     assert study.bundle.read_model("m") == {"a": 1}
@@ -570,33 +584,29 @@ def test_a_killed_writer_leaves_a_study_that_works(tmp_path: Path) -> None:
         spec.loader.exec_module(core)
         bundle = core.Bundle(sys.argv[2])
         rows = bundle.read_observations()
-        print("ready", flush=True)
         n = 0
         while True:
             n += 1
             bundle.write_observations([{**r, "value": n} for r in rows * 20])
             bundle.write_report("n.json", '{"n": %d}' % n, {"b0/A/X"})
+            print(n, flush=True)
     """
     command = [sys.executable, "-c", textwrap.dedent(program), str(_core.__file__), str(study.root)]
     events = study.bundle.read_observations()
-    written = 0
     for attempt in range(25):
         with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as writer:
             assert writer.stdout is not None
-            assert writer.stdout.readline() == "ready\n"
+            assert writer.stdout.readline() == "1\n"
             with pytest.raises(subprocess.TimeoutExpired):
                 writer.wait(timeout=0.01 + 0.0037 * attempt)
             writer.kill()
         rows = study.bundle.read_observations()
-        assert len(rows) in (len(events), 20 * len(events))
-        assert len({row["value"] for row in rows}) == 1
-        written += len(rows) > len(events)
-        if study.bundle.has_report("n.json"):
-            assert study.bundle.read_report("n.json")["n"] >= 1
+        assert len(rows) == 20 * len(events)
+        (n,) = {row["value"] for row in rows}
+        assert study.bundle.read_report("n.json")["n"] in (n - 1, n)
         study.bundle.write_observations(events)
         assert study.bundle.read_observations() == events
         assert not [p for p in (study.root / ".pending").rglob("*") if p.is_file()]
-    assert written
     study.plan()
 
 

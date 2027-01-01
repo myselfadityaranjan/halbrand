@@ -237,18 +237,19 @@ def test_a_study_with_repeated_runs_can_be_planned_and_checked(tmp_path: Path) -
 
 @pytest.mark.usefixtures("ctrl_c_works")
 def test_an_import_can_be_interrupted_and_leaves_nothing_behind(tmp_path: Path) -> None:
-    write(tmp_path, "traces/mini/alpha/t0.json", mini_trace(*["ls"] * 100_000))
-    # The same file under many names takes long to read, but not to make.
-    for task in range(1, 300):
-        os.link(
-            tmp_path / "traces/mini/alpha/t0.json", tmp_path / f"traces/mini/alpha/t{task}.json"
-        )
+    trace = mini_trace(*["ls"] * 100_000)
+    for agent in ("alpha", "beta"):
+        write(tmp_path, f"traces/mini/{agent}/t0.json", trace)
+        # The same file under many names takes long to read, but not to make.
+        for task in range(1, 40):
+            folder = tmp_path / "traces/mini" / agent
+            os.link(folder / "t0.json", folder / f"t{task}.json")
     write(tmp_path, ".s.hb.unfinished.txt", "mine")
     # The timer can only go off during the import, which must let other threads work.
     timer = threading.Timer(0.1, signal.raise_signal, [signal.SIGINT])
-    timer.start()
     try:
         with pytest.raises(KeyboardInterrupt):
+            timer.start()
             import_traces(tmp_path / "traces", tmp_path / "s.hb")
     finally:
         timer.cancel()

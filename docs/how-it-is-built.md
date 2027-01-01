@@ -110,6 +110,11 @@ We measured this with the traces of 5,000 public runs, 1.1 GB in all, on an Appl
 
 Halbrand uses all cores of the computer. To leave some for other programs, set the environment variable `RAYON_NUM_THREADS`, for example to 5 as here.
 
+Two commands can take minutes if a study has many agents, harnesses or fields:
+
+- **`halbrand check` compares every two agents in every two harnesses.** With 200 tasks and 4 harnesses, 6 agents took about 20 seconds and 12 agents almost 2 minutes. `--agents` and `--harnesses` limit what is compared.
+- **`halbrand plan` looks at every two fields of `context.parquet`.** With 10,000 runs, 40 fields took 6 seconds and 195 fields 2 minutes.
+
 To time single parts, such as the replay of 10,000 events, run `cargo bench -p halbrand-silvertine`.
 
 ## Where the ideas come from

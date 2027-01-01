@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use halbrand_anor::text::{count, listed, percent, with_examples};
 use halbrand_anor::LabelSource;
@@ -226,16 +227,27 @@ fn problem(code: WarningCode, text: String, limits: &[Step]) -> Warning {
 
 /// Plans the study that the tables describe, or says why that is impossible.
 pub fn plan(tables: &StudyTables) -> WestfoldResult<Plan> {
-    plan_with(tables, StudySplits::settle)
+    plan_until(tables, &AtomicBool::new(false))
 }
 
-/// The same, but refuses trials that have no part yet instead of finding one.
+/// Like [`plan`], but fails with [`WestfoldError::Stopped`] soon after `stop` becomes true.
+pub fn plan_until(tables: &StudyTables, stop: &AtomicBool) -> WestfoldResult<Plan> {
+    plan_with(tables, stop, StudySplits::settle)
+}
+
+/// Like [`plan`], but refuses trials that have no part yet instead of finding one.
 pub fn check_splits(tables: &StudyTables) -> WestfoldResult<Plan> {
-    plan_with(tables, StudySplits::in_force)
+    check_splits_until(tables, &AtomicBool::new(false))
+}
+
+/// Like [`check_splits`], but fails with [`WestfoldError::Stopped`] soon after `stop` becomes true.
+pub fn check_splits_until(tables: &StudyTables, stop: &AtomicBool) -> WestfoldResult<Plan> {
+    plan_with(tables, stop, StudySplits::in_force)
 }
 
 fn plan_with(
     tables: &StudyTables,
+    stop: &AtomicBool,
     split: impl FnOnce(&StudyTables, &[Trial]) -> WestfoldResult<StudySplits>,
 ) -> WestfoldResult<Plan> {
     let trials = tables.join()?;
@@ -293,7 +305,10 @@ fn plan_with(
     let not_learned = fit
         .never_seen()
         .filter(|_| parts[&SplitRole::Fit].trials > 0);
-    let shortcut = setup_shortcut(&usable);
+    let shortcut = setup_shortcut(&usable, stop);
+    if stop.load(Ordering::Relaxed) {
+        return Err(WestfoldError::Stopped);
+    }
     let factors: Vec<(&str, FactorUse)> = tables
         .settings
         .vary

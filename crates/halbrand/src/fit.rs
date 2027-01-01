@@ -42,7 +42,7 @@ impl Study {
     pub fn fit(&self, options: &FitOptions) -> Result<FitReport> {
         self.stop.check()?;
         let mut contents = self.bundle.load()?;
-        let plan = plan::before_a_step(&mut contents)?;
+        let plan = plan::before_a_step(&mut contents, &self.stop)?;
         let study = &contents.study;
         let (view, cutoff_ms) = study.primary_target().map_err(BundleError::from)?;
         let cutoff = Cutoff {

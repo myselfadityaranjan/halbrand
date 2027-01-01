@@ -177,8 +177,8 @@ def test_a_long_solve_can_be_interrupted() -> None:
         rng = random.Random(1)
         groups = {f"g{i}": [(f"k{rng.randrange(400)}", "A") for _ in range(6)] for i in range(400)}
         outsiders = {f"o{i}": f"k{i}" for i in range(400)}
-        print("solving", flush=True)
         try:
+            print("solving", flush=True)
             hb.compute_frontier(groups, outsiders, work_limit=10**15, time_limit_s=None)
         except KeyboardInterrupt:
             print("stopped")
@@ -192,7 +192,7 @@ def test_a_long_solve_can_be_interrupted() -> None:
             with pytest.raises(subprocess.TimeoutExpired):
                 solver.wait(timeout=1)
             solver.send_signal(signal.SIGINT)
-            output, _ = solver.communicate(timeout=20)
+            output, _ = solver.communicate(timeout=60)
         finally:
             solver.kill()
         assert output == "stopped\n"

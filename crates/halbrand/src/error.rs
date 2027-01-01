@@ -61,7 +61,7 @@ pub enum Error {
 
     /// The labels, groups or splits contradict each other.
     #[error(transparent)]
-    Design(#[from] WestfoldError),
+    Design(WestfoldError),
 
     /// The events of a trial cannot be measured.
     #[error(transparent)]
@@ -184,6 +184,15 @@ pub(crate) fn writer_of(file: &str) -> Option<&'static str> {
         "report/fit.json" => "fit",
         _ => return None,
     })
+}
+
+impl From<WestfoldError> for Error {
+    fn from(error: WestfoldError) -> Self {
+        match error {
+            WestfoldError::Stopped => Self::Stopped,
+            other => Self::Design(other),
+        }
+    }
 }
 
 impl From<HollinError> for Error {

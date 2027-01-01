@@ -1,8 +1,12 @@
+#[path = "../../speed.rs"]
+mod speed;
+
 use halbrand_anor::{
     AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, QualityFlag,
     MAX_EXACT_INTEGER,
 };
 use halbrand_ithil::{replay_trial, IthilError, QuarantinePolicy, ReplayConfig, ReplaySummary};
+use speed::assert_no_square;
 
 fn ev(seq: u64, kind: &str, occurred_ms: i64, available_ms: i64) -> ObservationRecord {
     ObservationRecord::new("t-01", seq, kind, occurred_ms, available_ms)
@@ -405,20 +409,20 @@ fn copies_that_arrive_together_give_the_same_replay_in_any_order() {
 
 #[test]
 fn many_versions_of_one_event_take_no_longer_than_many_events() {
-    let records: Vec<_> = (0..60_000)
-        .map(|i| ObservationRecord {
+    let [few, many] = [600, 9_600].map(|third: u32| {
+        let record = |i| ObservationRecord {
             value: Some(f64::from(i / 2)),
-            revision: 1 + u32::from(i < 40_000),
+            revision: 1 + u32::from(i < 2 * third),
             ..ev(0, "read", 10, 20)
-        })
-        .collect();
-    let started = std::time::Instant::now();
-    let summary = replay_trial("t-01", &records, &ReplayConfig::at_cutoff(100)).unwrap();
-    assert_eq!(summary.quarantined.len(), 1);
-    assert_eq!(summary.duplicates_deduplicated, 30_000);
-    assert_eq!(summary.superseded_revisions, 10_000);
-    // This takes a fraction of a second, but half a minute if all versions are compared in pairs.
-    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+        };
+        (0..3 * third).map(record).collect::<Vec<_>>()
+    });
+    assert_no_square("comparing versions", &few[..], &many, |records| {
+        let summary = replay_trial("t-01", records, &ReplayConfig::at_cutoff(100)).unwrap();
+        assert_eq!(summary.quarantined.len(), 1);
+        assert_eq!(summary.duplicates_deduplicated, records.len() / 2);
+        assert_eq!(summary.superseded_revisions, records.len() / 6);
+    });
 }
 
 #[test]

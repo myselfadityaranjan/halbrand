@@ -1,9 +1,14 @@
 //! The solver against every rule there is, on tables small enough to try them all, and against
 //! answers known in advance on large ones.
 
+#[path = "../../speed.rs"]
+mod speed;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use halbrand_estel::{
     compute_frontier, within_budget, zero_budget_intersection, Examples, First, FrontierMethod,
@@ -11,6 +16,7 @@ use halbrand_estel::{
     Limits, SolverConfig, StopReason, Witness, MAX_ENUM_WIDTH, MAX_EXAMPLE_NAMES,
 };
 use proptest::prelude::*;
+use speed::assert_no_square;
 
 const LABELS: [&str; 2] = ["A", "B"];
 
@@ -71,6 +77,10 @@ impl Small {
     }
 }
 
+/// Far more steps than any table of `small` or `contested` needs, and still less than a second. The
+/// hardest one that a long search for hard ones found takes 5 million.
+const PLENTY: u64 = 100_000_000;
+
 /// Mostly one label for each key, so that some groups can be completed.
 fn small(
     keys: usize,
@@ -103,7 +113,10 @@ fn contested(
         .prop_map(|(groups, outsiders)| Small { groups, outsiders })
 }
 
+/// The minimum for each number of groups, or None if no rule completes that many.
 fn minima(report: &FrontierReport) -> Vec<Option<usize>> {
+    // An unproved point has no minimum either, but that does not make it impossible.
+    assert_eq!(report.status, FrontierStatus::Exact);
     report.curve.iter().map(|p| p.minimum).collect()
 }
 
@@ -161,9 +174,8 @@ proptest! {
             configs.push(SolverConfig::default());
         }
         for config in configs {
-            let report = compute_frontier(&small.table(), &config, Limits::default()).unwrap();
+            let report = compute_frontier(&small.table(), &config, steps(PLENTY)).unwrap();
             prop_assert_eq!(minima(&report), expected.clone());
-            prop_assert_eq!(report.status, FrontierStatus::Exact);
             prop_assert_eq!(report.reason, None);
             prop_assert_eq!(report.negative_rows, small.outsiders.len());
             check_witnesses(&small, &report, errors);
@@ -177,7 +189,7 @@ proptest! {
         let table = small.table();
         let curve = small.try_every_rule(6, errors);
         for (target, minimum) in curve.iter().enumerate() {
-            let answer = within_budget(&table, errors, target, budget, Limits::default());
+            let answer = within_budget(&table, errors, target, budget, steps(PLENTY));
             prop_assert_eq!(answer, Ok(minimum.is_some_and(|m| m <= budget)));
         }
     }
@@ -186,8 +198,8 @@ proptest! {
     fn safe_groups_are_the_ones_that_cost_nothing(small in small(8, 12, 4, 6)) {
         let table = small.table();
         let safe = zero_budget_intersection(&table).safe_groups;
-        let report = compute_frontier(&table, &SolverConfig::default(), Limits::default()).unwrap();
-        let free = report.curve.iter().filter(|p| p.minimum == Some(0)).count() - 1;
+        let report = compute_frontier(&table, &SolverConfig::default(), steps(PLENTY)).unwrap();
+        let free = minima(&report).iter().filter(|&&minimum| minimum == Some(0)).count() - 1;
         prop_assert_eq!(safe.len(), free);
     }
 }
@@ -200,7 +212,7 @@ proptest! {
     fn tangled_tables_match_every_rule(small in small(10, 24, 3, 40), errors in 0usize..12) {
         let expected = small.try_every_rule(10, errors);
         let report =
-            compute_frontier(&small.table(), &search_only(errors), Limits::default()).unwrap();
+            compute_frontier(&small.table(), &search_only(errors), steps(PLENTY)).unwrap();
         prop_assert_eq!(minima(&report), expected);
         check_witnesses(&small, &report, errors);
     }
@@ -215,7 +227,7 @@ proptest! {
         }
         let [once, often] = [(small, errors), (copied, 40 * errors)].map(|(small, errors)| {
             let config = search_only(errors);
-            compute_frontier(&small.table(), &config, Limits::default()).unwrap()
+            compute_frontier(&small.table(), &config, steps(PLENTY)).unwrap()
         });
         prop_assert_eq!(minima(&once), minima(&often));
     }
@@ -228,7 +240,7 @@ proptest! {
         let table = small.table();
         for (target, minimum) in small.try_every_rule(8, errors).into_iter().enumerate() {
             for budget in [0, 1] {
-                let answer = within_budget(&table, errors, target, budget, Limits::default());
+                let answer = within_budget(&table, errors, target, budget, steps(PLENTY));
                 prop_assert_eq!(answer, Ok(minimum.is_some_and(|m| m <= budget)));
             }
         }
@@ -247,7 +259,8 @@ proptest! {
         }
         small.outsiders.extend(apart.outsiders.into_iter().map(|key| key.map(|k| k + 14)));
         let report =
-            compute_frontier(&small.table(), &search_only(errors), Limits::default()).unwrap();
+            compute_frontier(&small.table(), &search_only(errors), steps(PLENTY)).unwrap();
+        prop_assert_eq!(report.status, FrontierStatus::Exact);
         check_witnesses(&small, &report, errors);
     }
 
@@ -261,7 +274,7 @@ proptest! {
         let first = Some(First { target, budget: Some(budget) });
         let [searched, enumerated] = [0, 16].map(|enum_width_limit| {
             let config = SolverConfig { enum_width_limit, first, ..SolverConfig::default() };
-            compute_frontier(&table, &config, Limits::default()).unwrap()
+            compute_frontier(&table, &config, steps(PLENTY)).unwrap()
         });
         if searched.width > 0 {
             prop_assert_eq!(searched.method, FrontierMethod::ExactBranchAndBound);
@@ -274,7 +287,7 @@ proptest! {
     #[test]
     fn leaving_out_examples_changes_nothing_else(
         small in small(10, 24, 3, 20), errors in 0usize..4, target in 0usize..24,
-        started in any::<bool>(), work in prop::sample::select(vec![0u64, 5_000, 5_000_000_000]),
+        started in any::<bool>(), work in prop::sample::select(vec![0u64, 5_000, PLENTY]),
     ) {
         let target = target.min(small.groups.len());
         let first = started.then_some(First { target, budget: None });
@@ -298,14 +311,12 @@ proptest! {
         small in small(10, 24, 3, 40), errors in 0usize..6, work in 0u64..60_000
     ) {
         let table = small.table();
-        let full = compute_frontier(&table, &search_only(errors), Limits::default()).unwrap();
-        let limits = Limits { work, ..Limits::default() };
-        let stopped = compute_frontier(&table, &search_only(errors), limits).unwrap();
-        let again = compute_frontier(&table, &search_only(errors), limits).unwrap();
+        let [stopped, again] = [(); 2]
+            .map(|()| compute_frontier(&table, &search_only(errors), steps(work)).unwrap());
         prop_assert_eq!(&stopped, &again);
-        for (point, truth) in stopped.curve.iter().zip(&full.curve) {
+        for (point, truth) in stopped.curve.iter().zip(small.try_every_rule(10, errors)) {
             if point.status != FrontierPointStatus::Unresolved {
-                prop_assert_eq!(point.minimum, truth.minimum);
+                prop_assert_eq!(point.minimum, truth);
                 prop_assert_eq!((point.at_least, point.at_most), (None, None));
                 continue;
             }
@@ -315,7 +326,7 @@ proptest! {
             let named = point.witness.as_ref().unwrap().outside_rows_named.len();
             prop_assert_eq!(point.at_most.unwrap_or(0), named);
             prop_assert!(point.at_most.is_none_or(|most| point.at_least < Some(most)));
-            match truth.minimum {
+            match truth {
                 Some(minimum) => {
                     prop_assert!(point.at_least <= Some(minimum));
                     prop_assert!(point.at_most.is_none_or(|most| minimum <= most));
@@ -668,6 +679,22 @@ fn a_table_too_wide_to_enumerate_is_left_open_if_nothing_else_is_allowed() {
         .all(|p| p.range() == Some((0, None))));
 }
 
+/// With fewer steps left than open targets, each must still get one, or they are never used up.
+#[test]
+fn a_solve_ends_whatever_its_limit_is() {
+    let (ended, wait) = mpsc::channel();
+    thread::spawn(move || {
+        let table = ring(30);
+        for work in 0..3000 {
+            compute_frontier(&table, &search_only(0), steps(work)).unwrap();
+        }
+        ended.send(()).unwrap();
+    });
+    // Together they take a fraction of a second.
+    let is_done = wait.recv_timeout(Duration::from_secs(60));
+    assert!(is_done.is_ok(), "one of them does not end");
+}
+
 #[test]
 fn time_and_the_caller_can_stop_a_solve() {
     let stop = AtomicBool::new(true);
@@ -693,22 +720,19 @@ fn time_and_the_caller_can_stop_a_solve() {
     }
 }
 
-/// Every group needs another label for the same key. Counting the errors of each group anew took
-/// time that grew with the square of the number of groups, and nothing could stop it.
+/// Every group needs another label for the same key. If the errors of each group are counted anew,
+/// the time grows with the square of the number of groups, and nothing can stop it.
 #[test]
 fn many_groups_that_disagree_about_one_key_are_blocked_quickly() {
-    let count = 40_000;
-    let groups = (0..count).map(|g| {
-        let row = ("k".to_string(), format!("label {g}"));
-        (format!("g{g}"), vec![row])
+    let [few, many] = [2_500, 40_000].map(|count| {
+        let group = |g| (format!("g{g}"), vec![row("k", &format!("label {g}"))]);
+        table((0..count).map(group).collect(), &[])
     });
-    let table = table(groups.collect(), &[]);
-    let started = Instant::now();
-    let report = compute_frontier(&table, &search_only(0), Limits::default()).unwrap();
-    assert_eq!(report.status, FrontierStatus::Exact);
-    assert_eq!(report.blocked_groups.len(), count);
-    let took = started.elapsed();
-    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert_no_square("blocking groups", &few, &many, |table| {
+        let report = compute_frontier(table, &search_only(0), Limits::default()).unwrap();
+        assert_eq!(report.status, FrontierStatus::Exact);
+        assert_eq!(report.blocked_groups.len(), report.groups);
+    });
 }
 
 /// Blocks with two trials of each agent. Low key numbers are common and high ones rare. Of 10
@@ -886,29 +910,40 @@ fn examples_together_stay_short() {
 /// With far more points than anything else to solve, writing them must not take long either.
 #[test]
 fn an_enormous_curve_does_not_take_long() {
-    let groups = (0..200_000).map(|g| (format!("g{g}"), vec![row("k", "A")]));
-    let one_key = table(groups.collect(), &[("o", "k")]);
-    let own_keys = separate(100_000, 100_000);
-    for (table, config, limits, minimum) in [
+    let one_key = [12_500, 200_000].map(|count| {
+        let groups = (0..count).map(|g| (format!("g{g}"), vec![row("k", "A")]));
+        table(groups.collect(), &[("o", "k")])
+    });
+    let own_keys = [6_250, 100_000].map(|count| separate(count, count));
+    for (what, [few, many], config, limits, minimum) in [
         (
+            "enumerating one key",
             &one_key,
             SolverConfig::default(),
             Limits::default(),
             Some(1),
         ),
-        (&one_key, search_only(0), Limits::default(), Some(1)),
-        (&own_keys, search_only(0), steps(0), None),
+        (
+            "searching one key",
+            &one_key,
+            search_only(0),
+            Limits::default(),
+            Some(1),
+        ),
+        (
+            "stopping at once",
+            &own_keys,
+            search_only(0),
+            steps(0),
+            None,
+        ),
     ] {
-        let start = Instant::now();
-        let report = compute_frontier(table, &config, limits).unwrap();
-        assert_eq!(report.curve[0].minimum, Some(0));
-        assert!(report.curve[1..].iter().all(|p| p.minimum == minimum));
-        // Looking at the whole table again for each point takes minutes.
-        assert!(
-            start.elapsed() < Duration::from_secs(30),
-            "{:?}",
-            start.elapsed()
-        );
+        // Looking at the whole table again for each point takes far longer.
+        assert_no_square(what, few, many, |table| {
+            let report = compute_frontier(table, &config, limits).unwrap();
+            assert_eq!(report.curve[0].minimum, Some(0));
+            assert!(report.curve[1..].iter().all(|p| p.minimum == minimum));
+        });
     }
 }
 

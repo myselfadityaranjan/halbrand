@@ -67,6 +67,8 @@ async function open(name, script = RECORD, doctype = undefined) {
   const touchScreen = (enabled = true) =>
     tab.send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 5 });
   const pause = (ms) => tab.run(`new Promise((done) => setTimeout(done, ${ms}))`);
+  /** Waits until the page was drawn twice. Then it has been told of all that had scrolled before. */
+  const drawn = () => tab.run("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
   /** Moves the clock that the recorder looks at, but not the times of events. */
   const advance = (ms) => tab.run(`{
     const { now } = performance;
@@ -82,7 +84,7 @@ async function open(name, script = RECORD, doctype = undefined) {
       const last = (await recorded()).slice(-5);
       throw new Error(`${message}\nThe last events: ${JSON.stringify(last)}`);
     });
-  return { ...tab, until, mouse, click, press, wheel, touch, fling, touchScreen, pause, advance, recorded };
+  return { ...tab, until, mouse, click, press, wheel, touch, fling, touchScreen, pause, drawn, advance, recorded };
 }
 
 /** Scrolls of one mode only, which together went as far as the page did. */
@@ -161,7 +163,7 @@ test("a click on a label is one click for a script too, and in a web component",
     label.addEventListener("click", (event) => event.preventDefault(), { once: true });
     label.click();
   }`);
-  await tab.pause(50);
+  await tab.drawn();
   await tab.run("document.querySelector('label').control.click()");
   // Not even one that comes at once.
   await tab.run(`{
@@ -348,7 +350,7 @@ test("scrolling is recorded however it is done, also in a part of the page", asy
   const tab = await open("scroll");
   await tab.press("End", 35);
   await tab.until("scrollY === document.documentElement.scrollHeight - innerHeight");
-  await tab.until("!collector.snapshot().some((e) => performance.now() - e.occurred_ms < 100)");
+  await tab.drawn();
   const bottom = await tab.run("scrollY");
   const [key, ...byKey] = await tab.recorded();
   assert.deepEqual(key, ["key_press", "mouse_keyboard"]);
@@ -399,7 +401,7 @@ test("a part that the page takes out and puts back is at its top again", async (
     const count = await tab.run("collector.recordedEvents");
     await tab.wheel(x, 300, 100);
     await tab.until(`collector.recordedEvents > ${count}`);
-    await tab.until(`performance.now() - collector.snapshot().at(-1).occurred_ms > 100`);
+    await tab.drawn();
   };
   await tab.run(`{
     window.box = document.getElementById("box");
@@ -450,18 +452,19 @@ async function openRows(name, count, top, height) {
   const tab = await open(name, `${RECORD}\n${ROWS}`);
   await tab.run(`fill(${count}, ${height}); box.scrollTop = ${top}`);
   if (top > 0) await tab.until("collector.recordedEvents === 1");
-  await tab.pause(100);
+  await tab.drawn();
   /** How far each scroll went since the part was at its place. */
   const steps = async () => {
-    await tab.pause(200);
+    await tab.drawn();
     const scrolls = (await tab.recorded()).filter(([kind]) => kind === "scroll");
     return scrolls.slice(top > 0 ? 1 : 0).map(([, , step]) => step);
   };
-  const turn = async (deltaY) => {
+  /** Turns the wheel, while so much is added above. */
+  const turn = async (deltaY, added = 0) => {
     const before = await tab.run("box.scrollTop");
     await tab.wheel(100, 300, deltaY);
-    await tab.until(`box.scrollTop !== ${before}`);
-    await tab.pause(100);
+    await tab.until(`box.scrollTop === ${before + deltaY + added}`);
+    await tab.drawn();
   };
   return { ...tab, steps, turn };
 }
@@ -474,9 +477,10 @@ for (const [what, height] of [["rows", 50], ["rows that are higher than what is 
       const top = await tab.run("box.scrollTop");
       await tab.run(`addAbove(${count})`);
       await tab.until(`box.scrollTop === ${top + 60 * count}`);
+      await tab.drawn();
       // Now it comes in the same moment in which the user goes on.
       await tab.run(`box.addEventListener("wheel", () => addAbove(${count}), { once: true })`);
-      await tab.turn(deltaY);
+      await tab.turn(deltaY, 60 * count);
     }
     assert.deepEqual(await tab.steps(), [-100, -100, -100, -100, 100, 100, 100, 100]);
   });
@@ -495,13 +499,13 @@ test("a picture that gets its height above what is seen of the page is no scroll
     const before = await look();
     await tab.run(`document.getElementById("picture").style.height = "${(height += more)}px"`);
     await tab.until(`Math.abs(scrollY - ${top + more}) <= 2`);
-    await tab.pause(100);
+    await tab.drawn();
     const now = await look();
     differences.add(Math.abs(now[0] - before[0] - (now[1] - before[1])));
     top = now[0];
     await tab.wheel(400, 300, step);
     await tab.until(`scrollY === ${(top += step)}`);
-    await tab.pause(100);
+    await tab.drawn();
   }
   const user = (step) => ["scroll", "mouse_keyboard", step];
   assert.deepEqual(await tab.recorded(), [200, 200, 200, 200, 200, -200].map(user));
@@ -518,6 +522,8 @@ test("what is added above while a finger scrolls is no scroll", async () => {
   }`);
   await tab.touch("touchStart", [100, 210]);
   for (let y = 220; y <= 390; y += 10) await tab.touch("touchMove", [100, y]);
+  // A finger that rests sets nothing in motion. If the moves come unevenly, that can go either way.
+  await tab.pause(100);
   await tab.touch("touchEnd");
   const steps = await tab.steps();
   assert.ok(steps.length > 10 && steps.every((step) => step < 0), String(steps));
@@ -580,7 +586,7 @@ for (const what of ["part", "page"]) {
     // Often enough that nothing is left of what was in view.
     for (let i = 0; i < 8; i++) {
       await tab.run("box.scrollTop += 120");
-      await tab.pause(100);
+      await tab.drawn();
     }
     assert.deepEqual(await tab.steps(), Array(12).fill(120));
     assert.equal(await tab.run("box.scrollHeight - height"), 12 * 120);
@@ -594,7 +600,7 @@ test("a section that opens in view does not change how far the next scroll goes"
       const inView = (row) => row.getBoundingClientRect().top >= box.getBoundingClientRect().top;
       [...list.children].find(inView).style.height = "350px";
     }`);
-    await tab.pause(100);
+    await tab.drawn();
   };
   await tab.turn(100);
   await open();
@@ -631,7 +637,7 @@ for (const [what, height] of [["short messages", 50], ["one long message", 3000]
         list.lastChild.style.height = list.lastChild.offsetHeight + ${growth} + "px";
         box.scrollTop = box.scrollHeight;
       }`);
-      await tab.pause(50);
+      await tab.drawn();
     }
     assert.deepEqual((await tab.steps()).slice(1), [60, 20, 100]);
   });
@@ -642,7 +648,7 @@ test("a page without a doctype scrolls too", async () => {
   assert.equal(await tab.run("document.compatMode"), "BackCompat");
   await tab.wheel(400, 450, 200);
   await tab.until("scrollY === 200 && collector.recordedEvents > 0");
-  await tab.pause(100);
+  await tab.drawn();
   assertScrolls(await tab.recorded(), "mouse_keyboard", 200);
 });
 
@@ -651,10 +657,10 @@ test("a part that scrolls while the page removes something else is recorded", as
   await tab.run(`{
     const box = document.getElementById("box");
     box.scrollTop = 100;
-    setTimeout(() => {
+    box.addEventListener("scroll", () => {
       box.scrollTop = 150;
       document.getElementById("button").remove();
-    }, 200);
+    }, { once: true });
   }`);
   await tab.until("collector.recordedEvents === 2");
   const script = "programmatic";
@@ -671,7 +677,7 @@ test("a part that the page throws away is not kept in memory", async () => {
   await tab.until("collector.recordedEvents === 1");
   await tab.run("gone.deref().remove()");
   // Chrome itself keeps the last thing that somebody looked for until the next frame.
-  await tab.pause(100);
+  await tab.drawn();
   await tab.send("HeapProfiler.collectGarbage");
   assert.equal(await tab.run("gone.deref() === undefined"), true);
 });
@@ -680,7 +686,7 @@ test("a page that scrolls while it loads is recorded", async () => {
   const scroll = `addEventListener("load", () => (document.getElementById("box").scrollTop = 30), true);`;
   const tab = await open("load-scroll", `${scroll}\n${RECORD}`);
   await tab.until("document.readyState === 'complete'");
-  await tab.until("performance.now() - performance.getEntriesByType('navigation')[0].loadEventEnd > 100");
+  await tab.drawn();
   assert.deepEqual(await tab.recorded(), [["scroll", "programmatic", 30]]);
 });
 
@@ -796,22 +802,14 @@ test("a page glides for at most five seconds after a finger was lifted", async (
 
 test("a script that scrolls for long is taken for the user for half a second only", async () => {
   const tab = await open("follows");
+  await tab.run("window.clock = performance.now(); performance.now = () => clock");
   await tab.click(100, 300);
-  await tab.run(`new Promise((done) => {
-    const end = performance.now() + 1000;
-    (function step() {
-      document.getElementById("box").scrollTop += 1;
-      if (performance.now() < end) requestAnimationFrame(step);
-      else done();
-    })();
-  })`);
-  const [click, ...scrolls] = await tab.run("collector.snapshot()");
-  const modes = (from, to) => {
-    const some = scrolls.map((e) => [e.occurred_ms - click.occurred_ms, e.input_mode]);
-    return [...new Set(some.filter(([at]) => at >= from && at < to).map(([, mode]) => mode))];
-  };
-  assert.deepEqual(modes(0, 450), ["mouse_keyboard"]);
-  assert.deepEqual(modes(550, 5000), ["programmatic"]);
+  for (const wait of [0, 250, 250, 1, 1000]) {
+    await tab.run(`clock += ${wait}; document.getElementById("box").scrollTop += 1`);
+    await tab.drawn();
+  }
+  const [user, script] = ["mouse_keyboard", "programmatic"].map((mode) => ["scroll", mode, 1]);
+  assert.deepEqual((await tab.recorded()).slice(1), [user, user, user, script, script]);
 });
 
 test("a script that scrolls another part of the page is not taken for the user", async () => {
@@ -834,7 +832,7 @@ test("a key scrolls what was clicked before", async () => {
   await tab.pause(600);
   await tab.press("ArrowDown", 40);
   await tab.until("document.getElementById('box').scrollTop === 40");
-  await tab.until("performance.now() - collector.snapshot().at(-1).occurred_ms > 100");
+  await tab.drawn();
   assertScrolls((await tab.recorded()).slice(2), "mouse_keyboard", 40);
 });
 
@@ -1065,14 +1063,14 @@ test("scrolling is recorded in web components, also in nested and in later ones"
   // A page usually defines its components after it has started to record.
   const loading = await open("component-loading", `${RECORD}\n${COMPONENT}`);
   await loading.until("document.readyState === 'complete'");
-  await loading.pause(50);
+  await loading.drawn();
   await loading.run("outer.scrollTop = 310");
   await loading.until("collector.recordedEvents === 1");
   assert.deepEqual(await loading.recorded(), [["scroll", "programmatic", 10]]);
 
   const later = await open("component-later");
   await later.run(`{ ${COMPONENT} }`);
-  await later.pause(50);
+  await later.drawn();
   await later.mouse("mouseMoved", 400, 300);
   await wheel(later, "outer", 500, 200);
   await wheel(later, "outer", 400, -100);
@@ -1082,16 +1080,16 @@ test("scrolling is recorded in web components, also in nested and in later ones"
 test("a later web component is also found by a key press, a touch or a turn of the wheel", async () => {
   const byKey = await open("component-key");
   await byKey.run(`{ ${COMPONENT} outer.tabIndex = 0; outer.focus(); }`);
-  await byKey.pause(50);
+  await byKey.drawn();
   await byKey.press("ArrowDown", 40);
   await byKey.until("outer.scrollTop === 340");
-  await byKey.until("performance.now() - collector.snapshot().at(-1).occurred_ms > 100");
+  await byKey.drawn();
   assertScrolls((await byKey.recorded()).slice(1), "mouse_keyboard", 40);
 
   const byTouch = await open("component-touch");
   await byTouch.touchScreen();
   await byTouch.run(`{ ${COMPONENT} }`);
-  await byTouch.pause(50);
+  await byTouch.drawn();
   await byTouch.touch("touchStart", [400, 300]);
   await byTouch.touch("touchEnd");
   await byTouch.until("collector.recordedEvents === 1");
@@ -1103,11 +1101,11 @@ test("a later web component is also found by a key press, a touch or a turn of t
   const byWheel = await open("component-wheel");
   await byWheel.mouse("mouseMoved", 400, 300);
   await byWheel.run(`{ ${COMPONENT} }`);
-  await byWheel.pause(50);
+  await byWheel.drawn();
   for (const top of [400, 500]) {
     await byWheel.wheel(400, 300, 100);
     await byWheel.until(`outer.scrollTop === ${top}`);
-    await byWheel.pause(100);
+    await byWheel.drawn();
   }
   assert.deepEqual((await byWheel.recorded()).at(-1), ["scroll", "mouse_keyboard", 100]);
 });

@@ -1,9 +1,11 @@
 //! Which shared action a shell command counts as.
 
-use std::time::{Duration, Instant};
+#[path = "../../speed.rs"]
+mod speed;
 
 use halbrand_traces::{read_script, shell_action, Action};
 use proptest::prelude::*;
+use speed::assert_no_square;
 
 #[track_caller]
 fn check(action: Action, commands: &[&str]) {
@@ -1120,7 +1122,6 @@ fn unknown_programs_are_named() {
     assert_eq!(read_script("frobnicate").action, Action::Other);
 }
 
-/// Time must grow with the length of a script and not with its square.
 #[test]
 fn long_scripts_are_read_quickly() {
     let scripts = |n: usize| {
@@ -1169,20 +1170,9 @@ fn long_scripts_are_read_quickly() {
             format!("python -c '{}'", "\"\"\" ".repeat(n)),
         ]
     };
-    let time = |script: &str| {
-        let start = Instant::now();
-        let _ = shell_action(script);
-        start.elapsed()
-    };
-    for (short, long) in scripts(12_500).iter().zip(&scripts(100_000)) {
-        // Eight times the length takes 64 times as long if it is the square. Another program can
-        // slow down one of the two, so one good try is enough.
-        let fair = (0..5).any(|_| {
-            let took = time(long);
-            took < Duration::from_secs(1) || took < 24 * time(short)
-        });
-        let shown: String = long.chars().take(20).collect();
-        assert!(fair, "{shown:?} takes too long");
+    for (short, long) in scripts(3_000).iter().zip(&scripts(48_000)) {
+        let start: String = long.chars().take(20).collect();
+        assert_no_square(&format!("{start:?}"), &**short, &**long, shell_action);
     }
 }
 

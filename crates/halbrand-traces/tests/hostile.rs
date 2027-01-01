@@ -1,5 +1,8 @@
 //! Files that are damaged, or made to break a reader. None may stop the program, or keep it busy.
 
+#[path = "../../speed.rs"]
+mod speed;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -9,6 +12,7 @@ use halbrand_traces::{plan_study, read_folder, Layout, ToolMap, CUTOFFS};
 use proptest::prelude::*;
 use proptest::sample::Index;
 use serde_json::{json, Value};
+use speed::assert_no_square;
 use tempfile::TempDir;
 
 macro_rules! fixtures {
@@ -293,40 +297,46 @@ fn calls_of_one_program(n: usize) -> String {
     )
 }
 
-/// Time must grow with the size of a file and not with its square.
 #[test]
 fn large_files_are_read_quickly() {
-    let n = 200_000;
-    let files = [
-        "[".repeat(n),
-        "{\"a\":".repeat(n),
-        "[".repeat(n) + &"]".repeat(n),
-        format!("[{}1]", "0,".repeat(n)),
-        format!("[{}1]", "1e999,".repeat(n)),
-        "9".repeat(n),
-        "NaN".repeat(n),
-        "N".repeat(n),
-        "-".repeat(n),
-        "\"\\ud83d".repeat(n),
-        "\n".repeat(n),
-        "{}\n".repeat(n),
-        format!("{OWN}{}", "{\n".repeat(n)),
-        format!(
-            "{{\"messages\": [{}1]}}",
-            "{\"role\": \"assistant\"},".repeat(n)
-        ),
-        format!("{{\"messages\": \"{}\"}}", "```bash\\n".repeat(n)),
-        "\u{0}".repeat(n),
-        "{\"resourceSpans\": []}\n".repeat(n),
-        format!("{{\"resourceSpans\": [{}{{}}]}}", "{},".repeat(n)),
-        calls_of_one_program(n / 4),
-    ];
-    for text in files {
+    let texts = |n: usize| {
+        [
+            "[".repeat(n),
+            "{\"a\":".repeat(n),
+            "[".repeat(n) + &"]".repeat(n),
+            format!("[{}1]", "0,".repeat(n)),
+            format!("[{}1]", "1e999,".repeat(n)),
+            "9".repeat(n),
+            "NaN".repeat(n),
+            "N".repeat(n),
+            "-".repeat(n),
+            "\"\\ud83d".repeat(n),
+            "\n".repeat(n),
+            "{}\n".repeat(n),
+            format!("{OWN}{}", "{\n".repeat(n)),
+            format!(
+                "{{\"messages\": [{}1]}}",
+                "{\"role\": \"assistant\"},".repeat(n)
+            ),
+            format!("{{\"messages\": \"{}\"}}", "```bash\\n".repeat(n)),
+            "\u{0}".repeat(n),
+            "{\"resourceSpans\": []}\n".repeat(n),
+            format!("{{\"resourceSpans\": [{}{{}}]}}", "{},".repeat(n)),
+            calls_of_one_program(n / 4),
+        ]
+    };
+    let folder = |text: &String| {
         let root = TempDir::new().unwrap();
-        write(root.path(), "h/a/t.json", &text);
-        write(root.path(), "h/b/t.json", &text);
-        write(root.path(), "runs.jsonl", &text);
-        import(root.path(), "{harness}/{agent}/{task}.json");
+        for name in ["h/a/t.json", "h/b/t.json", "runs.jsonl"] {
+            write(root.path(), name, text);
+        }
+        root
+    };
+    for (few, many) in texts(6_250).iter().zip(&texts(100_000)) {
+        let start: String = few.chars().take(30).collect();
+        assert_no_square(&format!("{start:?}"), &folder(few), &folder(many), |root| {
+            import(root.path(), "{harness}/{agent}/{task}.json");
+        });
     }
 }
 
