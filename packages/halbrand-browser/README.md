@@ -12,7 +12,7 @@ You need Node.js (20.16, or 22.3 and newer), Rust with the `wasm32-unknown-unkno
 
 ```sh
 npm ci
-npm pack   # builds everything and writes halbrand-browser-0.3.0.tgz
+npm pack   # builds everything and writes halbrand-browser-0.4.0.tgz
 ```
 
 Then run `npm install` with the path of that file in your own project.

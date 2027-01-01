@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.0 — 2027-01-01
+
+### New
+
+**Richer content-free views, open-set gating, and harness-residualized estimation**
+
+- Added three new content-free, WASM-compatible behavioral views ([Views](docs/features.md)):
+  - `rhythm_v1`: per-action shares, max uninterrupted burst lengths, segment-relative first-occurrence positions, portable `libm`-backed Shannon action & transition entropies, mean run length, and unique action count.
+  - `ngrams_v1`: uninterrupted 3-gram (trigram) motif frequencies over the declared vocabulary with `SummaryOnly` and gap-segmentation enforcement.
+  - `trajectory_v1`: four-quartile sub-horizon action-share profiles capturing early-to-late behavioral shifts, invariant to stream names and batching.
+- Added class-conditional Mahalanobis OOD gating (`ClassReference` / `Reference::fit_classes`), energy/margin/nonconformity scoring, fine adaptive threshold calibration (`ScoreLimits::calibrate_adaptive`), finite-sample split-conformal calibration (`ScoreLimits::calibrate_conformal`), and `residual_logistic` (per-runner mean-centered training features to neutralize additive harness shifts).
+- Added a safe, non-pickle Python ML plug-in host (`halbrand.plugins`) under the optional `halbrand[ml]` extra (keeping core `pip install halbrand` zero-dependency), shipping `GradientBoostedPlugin`, `MlpPlugin`, and `ContrastiveMetricPlugin` integrated via `Study.train_plugin` and `Study.evaluate_plugin` with JSON + `.npz` (`allow_pickle=False`) serialization, SHA-256 weight verification, positional column-order guards, and withdrawal lineage enforcement.
+- **SWE-bench Verified Open-Set Hillclimb ([`studies/swe_bench_hillclimb/REPORT.md`](studies/swe_bench_hillclimb/REPORT.md))**: Under the exact same 432 non-pilot tasks and strict sealed-test criteria where `0.3.0` passed 0/72 setups, `0.4.0` passed **4/72** with pure Rust `residual_logistic`, **6/18 (33.3%)** with the single dev-frozen global winner (`order_v1` + `MlpPlugin` + `knn` OOD), and **12/18 (66.7%)** with per-cell dev-selected winners — passing across all **6/6** real model pairs on a single sealed test opening.
+
+**First-class Protocol B human continuity & real human validation**
+
+- Promoted Protocol B 1-to-1 continuity to a first-class CLI command (`halbrand continuity --action enroll|calibrate|evaluate|gap`) with `--shift-normalize` (cancels additive cross-device latency offsets) and `--ratio-normalize` (cancels multiplicative typing-speed shifts), plus matching Python `shift_normalize` support.
+- **Real-human CMU Keystroke Dynamics Study ([`studies/biometric_continuity/REPORT.md`](studies/biometric_continuity/REPORT.md))**: Validated on 20,400 real human typing sessions across 51 subjects (strictly disjoint 17/17/17 split, run in an ephemeral sandbox with zero personal data committed). Ratio normalization lifted natural cross-session genuine accept rate from **67.6% → 85.3%** (4.4% false match rate), maintained **85.3%** under 1.20× speed shift, and lifted +25 ms cross-device survival from 23.5% → **73.5%**.
+
+**Cloud VM orchestration, native x86_64 Harbor runner & real-LLM trace audit**
+
+- Added `scripts/boat_pool.py`, an auto-scaling ephemeral Linux x86_64 VM pool orchestrator backed by `boat.dev` with dynamic limit detection and guaranteed sandbox cleanup.
+- Added `--backend boat` and zero-cost `boat-dry-run` to `studies/sealed_test/run.py` (native x86_64 Harbor execution without Apple Silicon ARM emulation overhead; paid API calls remain strictly `--go`-gated).
+- **Public Real-LLM Trace Audit ([`studies/public_traces/REPORT.md`](studies/public_traces/REPORT.md))**: Stress-tested trace importers on 350 real third-party public trajectories from HuggingFace — parsing **250/250 (100%)** real Claude 3.7 Sonnet `SWE-smith` tool-calling trajectories in 1.59s (6,308 actions, **0.02% `other` share**) and cleanly refusing 100/100 unsupported non-standard formats.
+
+**Multi-registry release automation**
+
+- Added manual, explicitly gated `.github/workflows/publish-registries.yml` (PyPI OIDC Trusted Publishing, ordered crates.io workspace publish, npm `@halbrand/browser` provenance) and [Releasing Halbrand](docs/releasing.md).
+
 ## 0.3.0 — 2026-12-31
 
 There was no version 0.2.

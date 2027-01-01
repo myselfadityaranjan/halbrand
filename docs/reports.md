@@ -63,6 +63,7 @@ Most commands also store their report in the study, without `format` and `comman
 | `halbrand test` | [`EvaluationReport`](#evaluationreport) | `report/evaluation.json` |
 | `halbrand compare` | [`ComparisonReport`](#comparisonreport) | none |
 | `halbrand withdraw` | [its own fields](#halbrand-withdraw) | none |
+| `halbrand continuity` | [its own fields](#halbrand-continuity) | none |
 
 In Python, the calls of a [`Study`](python.md) return the same reports as dicts. A name such as `CheckReport` is their type in `halbrand.reports`, for editors and type checkers.
 
@@ -1340,6 +1341,18 @@ The two studies are called a and b, in the order of the command.
 | `trials` | whole number | How many runs lost their data. |
 | `artifacts` | list of texts | The models and reports that were deleted. |
 | `kept` | list of texts | What the study still says about these runs, in sentences. |
+
+## `halbrand continuity`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `action` | text | Which step ran: `enroll`, `calibrate`, `evaluate`, or `gap`. |
+| `shift_normalize` | true or false | Whether additive cross-device shift normalization was enabled. |
+| `ratio_normalize` | true or false | Whether multiplicative per-session ratio normalization was enabled. |
+| `max_false_match` | number, not always there | The false-match limit used by `calibrate` or `gap`. |
+| `threshold` | number or null, not always there | The frozen or calibrated distance threshold. |
+| `evaluation` | object of anything, not always there | Cohort evaluation counts, genuine accept and false match rates, and subject-grouped 95% intervals (present when `action` is `evaluate`). |
+| `gap` | object of anything, not always there | Lookup-versus-monotone-threshold gap rows (present when `action` is `gap`). |
 
 ## Values
 

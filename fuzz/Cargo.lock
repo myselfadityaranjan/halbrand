@@ -297,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "halbrand"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "halbrand-anor",
@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "halbrand-anor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "halbrand-bundle"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytes",
  "halbrand-anor",
@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "halbrand-check"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "halbrand-anor",
  "halbrand-gil",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "halbrand-estel"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "halbrand-anor",
  "halbrand-math",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "halbrand-gil"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "halbrand-anor",
  "halbrand-ithil",
@@ -398,12 +398,13 @@ dependencies = [
 
 [[package]]
 name = "halbrand-hollin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "halbrand-anor",
  "halbrand-estel",
  "halbrand-math",
  "halbrand-westfold",
+ "libm",
  "serde",
  "serde_json",
  "thiserror",
@@ -411,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "halbrand-ithil"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "halbrand-anor",
  "serde",
@@ -420,14 +421,14 @@ dependencies = [
 
 [[package]]
 name = "halbrand-math"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "halbrand-traces"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flate2",
  "halbrand-anor",
@@ -447,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "halbrand-westfold"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "halbrand-anor",
  "halbrand-math",

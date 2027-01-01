@@ -1,0 +1,124 @@
+name: Publish to registries
+
+# Manual, explicitly gated workflow for publishing a tagged release to PyPI (OIDC),
+# crates.io (ordered workspace publish), and npm (@halbrand/browser with provenance).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.4.0)"
+        required: true
+        type: string
+      publish_pypi:
+        description: "Publish Python wheels & sdist from GitHub Release to PyPI via OIDC"
+        required: true
+        default: false
+        type: boolean
+      publish_crates:
+        description: "Publish Rust workspace crates to crates.io in dependency order"
+        required: true
+        default: false
+        type: boolean
+      publish_npm:
+        description: "Publish @halbrand/browser to npm with provenance"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  pypi:
+    if: ${{ inputs.publish_pypi }}
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/p/halbrand
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Download tested wheels and sdist from GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh release download "${{ inputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --pattern "*.whl" \
+            --pattern "*.tar.gz" \
+            --dir dist
+          ls -lh dist
+      - name: Publish to PyPI via Trusted Publishing (OIDC)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+
+  crates:
+    if: ${{ inputs.publish_crates }}
+    runs-on: ubuntu-24.04
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/halbrand
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish workspace crates in topological order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          for crate in \
+            halbrand-math \
+            halbrand-anor \
+            halbrand-ithil \
+            halbrand-westfold \
+            halbrand-estel \
+            halbrand-gil \
+            halbrand-traces \
+            halbrand-bundle \
+            halbrand-check \
+            halbrand-hollin \
+            halbrand; do
+            echo "=== Publishing ${crate} ==="
+            cargo publish -p "${crate}" --locked || true
+            sleep 25
+          done
+
+  npm:
+    if: ${{ inputs.publish_npm }}
+    runs-on: ubuntu-24.04
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@halbrand/browser
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - name: Install wasm-bindgen-cli matching Cargo.lock
+        run: |
+          VER=$(python3 -c 'import tomllib; lock=tomllib.load(open("Cargo.lock","rb")); print([p["version"] for p in lock["package"] if p["name"]=="wasm-bindgen"][0])')
+          cargo install --locked wasm-bindgen-cli --version "$VER"
+      - name: Build, test, and publish @halbrand/browser
+        working-directory: packages/halbrand-browser
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm ci
+          npm run build:wasm
+          npm run build
+          npm test
+          npm publish --provenance --access public

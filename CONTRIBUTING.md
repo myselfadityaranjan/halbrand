@@ -137,7 +137,7 @@ The workflow `Release` builds and tests the wheels for Linux (x86_64 and arm64),
 
 3. Run `maturin develop` and `pytest tests/test_packaging.py`. The test names every place that you forgot.
 4. Merge this to `main`.
-5. Push a tag with the version, such as `v0.3.0`. The workflow puts the tested files on a draft of a GitHub release.
+5. Push a tag with the version, such as `v0.4.0`. The workflow puts the tested files on a draft of a GitHub release.
 6. Read the draft, add the notes and publish it.
 
 Do not upload packages that you built on your own computer. They contain the names of your folders.
