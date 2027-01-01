@@ -24,18 +24,18 @@ Find out whether your agent comparison is about the agents or about the harness 
 Usage: halbrand <COMMAND> [OPTIONS]
 
 Compare agents:
-  check     Ask whether the harness could explain the differences between agents
-  diff      Ask whether the new version of an agent is worse than the old one
-  import    Make a study from a folder of traces
-  report    Show what is known about a study so far
-  demo      Make a study whose answers are known, and check it
+  check       Ask whether the harness could explain the differences between agents
+  diff        Ask whether the new version of an agent is worse than the old one
+  import      Make a study from a folder of traces
+  report      Show what is known about a study so far
+  demo        Make a study whose answers are known, and check it
 
 Recognition studies, which train a model to name agents:
-  new       Make an empty study from a study.toml
-  plan      Say which runs are missing, and split the tasks into parts
-  audit     Say whether any model could name the agents, before training one
-  fit       Train models and choose one, without looking at the test tasks
-  test      Score the trained models on the test tasks
+  new         Make an empty study from a study.toml
+  plan        Say which runs are missing, and split the tasks into parts
+  audit       Say whether any model could name the agents, before training one
+  fit         Train models and choose one, without looking at the test tasks
+  test        Score the trained models on the test tasks
   compare     Compare two tested studies on the runs that they share
   withdraw    Stop using the records of a run or a participant
   continuity  Check whether later sessions match one enrolled profile (Protocol B)
@@ -394,7 +394,7 @@ pub struct Withdraw {
     pub json: bool,
 }
 
-/// Run Protocol B 1-to-1 continuity checks (enroll, calibrate, evaluate, or lookup-vs-threshold gap)
+/// Check whether later sessions match one enrolled profile (Protocol B)
 #[derive(Debug, Args)]
 #[command(
     after_help = "Example: halbrand continuity cohort.json --action evaluate --shift-normalize"

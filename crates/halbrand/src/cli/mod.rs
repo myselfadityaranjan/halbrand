@@ -226,7 +226,7 @@ mod tests {
     fn help_lists_every_command_with_its_own_words() {
         for command in Cli::command().get_subcommands() {
             let about = command.get_about().unwrap();
-            let line = format!("\n  {:<9} {about}\n", command.get_name());
+            let line = format!("\n  {:<11} {about}\n", command.get_name());
             assert!(args::HELP.contains(&line), "{line}");
         }
     }
