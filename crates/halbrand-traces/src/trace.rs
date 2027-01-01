@@ -150,7 +150,8 @@ pub enum TraceError {
     /// The agent itself called no tool.
     #[error(
         "it holds no tool call of the agent itself, only {}. These do not count. A run needs the \
-         span of its agent (invoke_agent), or a question to a model beside its calls",
+         span of its agent (gen_ai.operation.name = invoke_agent), or a question to a model \
+         beside its calls",
         whose(*.of_subagents, *.outside)
     )]
     OnlyOthers {

@@ -247,15 +247,16 @@ fn check(run: &mut Run, tree: &Tree) {
         .chain(work.clone())
         .map(|at| tree.spans[at].program)
         .collect();
-    let library = |at: usize| tree.spans[at].written_by;
-    let libraries: HashSet<_> = run.calls.iter().map(|at| library(*at)).collect();
+    let library = |at: usize| tree.spans[at].library;
+    let libraries: HashSet<usize> = run.calls.iter().map(|at| library(*at)).collect();
     let first = run.agent.or_else(|| {
         let mut work = work;
         work.find(|at| tree.roles[*at].is_question())
     });
     let is_of_client = |at: &usize| {
-        let same = library(*at).filter(|name| first.and_then(library) == Some(name));
-        tree.is_of_mcp(*at) && same.is_none()
+        let same = tree.spans[*at].written_by.is_some()
+            && first.is_some_and(|f| library(f) == library(*at));
+        tree.is_of_mcp(*at) && !same
     };
     let is_of_client = run.calls.iter().any(is_of_client);
     run.refuse_if(run.agent.is_none() && ends_with_call, ENDS_WITH_CALL);

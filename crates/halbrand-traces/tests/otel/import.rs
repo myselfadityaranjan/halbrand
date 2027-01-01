@@ -704,7 +704,8 @@ fn calls_beside_agents_are_in_the_report_if_the_first_run_failed() {
         reasons,
         [
             "it holds no tool call of the agent itself, only 2 outside of any agent. These do not \
-             count. A run needs the span of its agent (invoke_agent), or a question to a model \
+             count. A run needs the span of its agent (gen_ai.operation.name = invoke_agent), or a \
+             question to a model \
              beside its calls"
         ]
     );

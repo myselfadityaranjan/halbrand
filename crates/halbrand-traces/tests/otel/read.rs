@@ -683,8 +683,8 @@ fn a_sub_agent_with_a_trace_of_its_own_is_no_run() {
     let problem = read(&export(&of_helper)).unwrap_err();
     assert_eq!(problem, only_others(3, 0));
     let start = "it holds no tool call of the agent itself, only";
-    let end =
-        "These do not count. A run needs the span of its agent (invoke_agent), or a question \
+    let end = "These do not count. A run needs the span of its agent (gen_ai.operation.name = \
+         invoke_agent), or a question \
                to a model beside its calls";
     let expected = format!("{start} 3 of subagents or inside another call. {end}");
     assert_eq!(problem.to_string(), expected);

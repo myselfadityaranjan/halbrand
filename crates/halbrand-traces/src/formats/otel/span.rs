@@ -48,17 +48,22 @@ pub(super) struct Span<'a> {
     pub program: usize,
     /// The library that wrote the span.
     pub written_by: Option<&'a str>,
+    /// Interned number of `written_by` so cross-span library comparisons are O(1).
+    pub library: usize,
     /// Whether that library records what a client or a server of MCP does.
     pub is_from_mcp: bool,
 }
 
 /// The number of each program, by its name and by what tells its instances apart.
 pub(super) type Programs<'a> = HashMap<[Option<&'a str>; 3], usize>;
+/// The interned number of each instrumentation library scope name.
+pub(super) type Libraries<'a> = HashMap<Option<&'a str>, usize>;
 
 /// Reads all spans of one export, which is a file or a line of it.
 pub(super) fn read_spans<'a>(
     export: &'a Value,
     programs: &mut Programs<'a>,
+    libraries: &mut Libraries<'a>,
     spans: &mut Vec<Span<'a>>,
 ) -> Result<(), TraceError> {
     for of_resource in optional_list(export, "resourceSpans")? {
@@ -73,6 +78,8 @@ pub(super) fn read_spans<'a>(
         for of_scope in optional_list(of_resource, "scopeSpans")? {
             let written_by = of_scope.pointer("/scope/name").and_then(Value::as_str);
             let written_by = written_by.filter(|name| !name.is_empty());
+            let lib_number = libraries.len();
+            let library = *libraries.entry(written_by).or_insert(lib_number);
             let is_from_mcp = written_by.is_some_and(|name| name.contains(OF_MCP));
             for span in optional_list(of_scope, "spans")? {
                 let has_parent = match span.get("parentSpanId") {
@@ -102,6 +109,7 @@ pub(super) fn read_spans<'a>(
                     service,
                     program: *program,
                     written_by,
+                    library,
                     is_from_mcp,
                 });
             }

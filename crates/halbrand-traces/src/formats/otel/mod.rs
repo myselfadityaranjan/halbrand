@@ -17,7 +17,7 @@ use self::names::{
     AGENT_NAME, ANY_TOOLS, CONVERSATION, KINDS, MODEL, OPERATION, SERVICE, TOOL_CALLS,
 };
 use self::runs::{find_runs, Found, Run};
-use self::span::{read_spans, Programs, Span};
+use self::span::{read_spans, Libraries, Programs, Span};
 use self::tree::{Role, Tree};
 use super::outage::{refuse_outage, refuse_outage_code};
 use super::Traces;
@@ -52,9 +52,9 @@ pub(crate) fn is_export_start(start: &str) -> bool {
 
 /// Reads the lines of an export, which always holds a run or an error.
 pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
-    let (mut programs, mut spans) = (Programs::new(), Vec::new());
+    let (mut programs, mut libraries, mut spans) = (Programs::new(), Libraries::new(), Vec::new());
     for line in lines {
-        read_spans(line, &mut programs, &mut spans)?;
+        read_spans(line, &mut programs, &mut libraries, &mut spans)?;
     }
     if spans.is_empty() {
         return Err(TraceError::NoSpans);
@@ -215,7 +215,9 @@ impl<'a> File<'_, 'a> {
             let arguments = span.arguments();
             found.calls += 1;
             found.calls_without_arguments += usize::from(arguments.is_none());
-            found.written_by = span.written_by.map(|name| shortened(name, SHOWN));
+            if found.written_by.is_none() {
+                found.written_by = span.written_by.map(|name| shortened(name, SHOWN));
+            }
             times.push((start, span.end.unwrap_or(start)));
             let step = recorder.read(tool, &arguments.map_or(Value::Null, Value::Object));
             steps.push((start, step, tool));
