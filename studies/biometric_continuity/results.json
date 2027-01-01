@@ -1,0 +1,482 @@
+{
+  "dataset": "CMU Keystroke Dynamics Benchmark (DSL-StrongPasswordData.csv)",
+  "source_url": "https://www.cs.cmu.edu/~keystroke/DSL-StrongPasswordData.csv",
+  "subjects_total": 51,
+  "split": {
+    "population": 17,
+    "calibration": 17,
+    "evaluation": 17
+  },
+  "sessions_total": 20400,
+  "n_features": 31,
+  "max_false_match_target": 0.05,
+  "elapsed_s": 33.28,
+  "modes": {
+    "raw": {
+      "calibrated_threshold": 0.541912,
+      "conditions": {
+        "natural": {
+          "threshold": 0.5419120346315593,
+          "genuine_accept_rate": 0.6764705882352942,
+          "false_nonmatch_rate": 0.3235294117647059,
+          "false_nonmatch_ci95": [
+            0.1326890663202983,
+            0.5703607688907895
+          ],
+          "false_match_rate": 0.029411764705882353,
+          "false_match_ci95": [
+            0.008277505811587895,
+            0.07268511998696225
+          ],
+          "genuine_matches": 46,
+          "genuine_scored": 68,
+          "impostor_matches": 8,
+          "impostor_scored": 272,
+          "gap_comparison": [
+            {
+              "target": 8,
+              "best_lookup": 2,
+              "best_lookup_at_least": 2,
+              "best_lookup_at_most": 2,
+              "smallest_threshold": 52,
+              "threshold_pairs": 9,
+              "threshold_false_matches": 8,
+              "threshold_penalty": 6
+            },
+            {
+              "target": 12,
+              "best_lookup": 8,
+              "best_lookup_at_least": 8,
+              "best_lookup_at_most": 8,
+              "smallest_threshold": 67,
+              "threshold_pairs": 12,
+              "threshold_false_matches": 32,
+              "threshold_penalty": 24
+            },
+            {
+              "target": 15,
+              "best_lookup": 14,
+              "best_lookup_at_least": 14,
+              "best_lookup_at_most": 14,
+              "smallest_threshold": 90,
+              "threshold_pairs": 15,
+              "threshold_false_matches": 71,
+              "threshold_penalty": 57
+            }
+          ]
+        },
+        "additive_shift_25ms": {
+          "threshold": 0.5419120346315593,
+          "genuine_accept_rate": 0.23529411764705882,
+          "false_nonmatch_rate": 0.7647058823529411,
+          "false_nonmatch_ci95": [
+            0.5957936343918007,
+            0.8885724770230641
+          ],
+          "false_match_rate": 0.0,
+          "false_match_ci95": [
+            0.0,
+            0.19506432296909382
+          ],
+          "genuine_matches": 16,
+          "genuine_scored": 68,
+          "impostor_matches": 0,
+          "impostor_scored": 272,
+          "gap_comparison": [
+            {
+              "target": 8,
+              "best_lookup": 6,
+              "best_lookup_at_least": 6,
+              "best_lookup_at_most": 6,
+              "smallest_threshold": 74,
+              "threshold_pairs": 9,
+              "threshold_false_matches": 16,
+              "threshold_penalty": 10
+            },
+            {
+              "target": 12,
+              "best_lookup": 20,
+              "best_lookup_at_least": 20,
+              "best_lookup_at_most": 20,
+              "smallest_threshold": 86,
+              "threshold_pairs": 12,
+              "threshold_false_matches": 42,
+              "threshold_penalty": 22
+            },
+            {
+              "target": 15,
+              "best_lookup": 37,
+              "best_lookup_at_least": 37,
+              "best_lookup_at_most": 37,
+              "smallest_threshold": 101,
+              "threshold_pairs": 15,
+              "threshold_false_matches": 69,
+              "threshold_penalty": 32
+            }
+          ]
+        },
+        "speed_scale_120pct": {
+          "threshold": 0.5419120346315593,
+          "genuine_accept_rate": 0.4264705882352941,
+          "false_nonmatch_rate": 0.5735294117647058,
+          "false_nonmatch_ci95": [
+            0.37429796281494665,
+            0.7566937994316802
+          ],
+          "false_match_rate": 0.0,
+          "false_match_ci95": [
+            0.0,
+            0.19506432296909382
+          ],
+          "genuine_matches": 29,
+          "genuine_scored": 68,
+          "impostor_matches": 0,
+          "impostor_scored": 272,
+          "gap_comparison": [
+            {
+              "target": 8,
+              "best_lookup": 4,
+              "best_lookup_at_least": 4,
+              "best_lookup_at_most": 4,
+              "smallest_threshold": 72,
+              "threshold_pairs": 8,
+              "threshold_false_matches": 18,
+              "threshold_penalty": 14
+            },
+            {
+              "target": 12,
+              "best_lookup": 15,
+              "best_lookup_at_least": 15,
+              "best_lookup_at_most": 15,
+              "smallest_threshold": 87,
+              "threshold_pairs": 12,
+              "threshold_false_matches": 46,
+              "threshold_penalty": 31
+            },
+            {
+              "target": 15,
+              "best_lookup": 27,
+              "best_lookup_at_least": 27,
+              "best_lookup_at_most": 27,
+              "smallest_threshold": 107,
+              "threshold_pairs": 15,
+              "threshold_false_matches": 73,
+              "threshold_penalty": 46
+            }
+          ]
+        }
+      }
+    },
+    "shift_normalized": {
+      "calibrated_threshold": 0.471902,
+      "conditions": {
+        "natural": {
+          "threshold": 0.4719023006459017,
+          "genuine_accept_rate": 0.5147058823529411,
+          "false_nonmatch_rate": 0.4852941176470588,
+          "false_nonmatch_ci95": [
+            0.26696857707357236,
+            0.7078204628091465
+          ],
+          "false_match_rate": 0.01838235294117647,
+          "false_match_ci95": [
+            0.004580733362900588,
+            0.0485440424289274
+          ],
+          "genuine_matches": 35,
+          "genuine_scored": 68,
+          "impostor_matches": 5,
+          "impostor_scored": 272,
+          "gap_comparison": [
+            {
+              "target": 8,
+              "best_lookup": 4,
+              "best_lookup_at_least": 4,
+              "best_lookup_at_most": 4,
+              "smallest_threshold": 54,
+              "threshold_pairs": 8,
+              "threshold_false_matches": 10,
+              "threshold_penalty": 6
+            },
+            {
+              "target": 12,
+              "best_lookup": 17,
+              "best_lookup_at_least": 17,
+              "best_lookup_at_most": 17,
+              "smallest_threshold": 72,
+              "threshold_pairs": 13,
+              "threshold_false_matches": 48,
+              "threshold_penalty": 31
+            },
+            {
+              "target": 15,
+              "best_lookup": 32,
+              "best_lookup_at_least": 32,
+              "best_lookup_at_most": 32,
+              "smallest_threshold": 83,
+              "threshold_pairs": 15,
+              "threshold_false_matches": 70,
+              "threshold_penalty": 38
+            }
+          ]
+        },
+        "additive_shift_25ms": {
+          "threshold": 0.4719023006459017,
+          "genuine_accept_rate": 0.5147058823529411,
+          "false_nonmatch_rate": 0.4852941176470588,
+          "false_nonmatch_ci95": [
+            0.26696857707357236,
+            0.7078204628091465
+          ],
+          "false_match_rate": 0.01838235294117647,
+          "false_match_ci95": [
+            0.004580733362900588,
+            0.0485440424289274
+          ],
+          "genuine_matches": 35,
+          "genuine_scored": 68,
+          "impostor_matches": 5,
+          "impostor_scored": 272,
+          "gap_comparison": [
+            {
+              "target": 8,
+              "best_lookup": 4,
+              "best_lookup_at_least": 4,
+              "best_lookup_at_most": 4,
+              "smallest_threshold": 54,
+              "threshold_pairs": 8,
+              "threshold_false_matches": 10,
+              "threshold_penalty": 6
+            },
+            {
+              "target": 12,
+              "best_lookup": 17,
+              "best_lookup_at_least": 17,
+              "best_lookup_at_most": 17,
+              "smallest_threshold": 72,
+              "threshold_pairs": 13,
+              "threshold_false_matches": 48,
+              "threshold_penalty": 31
+            },
+            {
+              "target": 15,
+              "best_lookup": 32,
+              "best_lookup_at_least": 32,
+              "best_lookup_at_most": 32,
+              "smallest_threshold": 83,
+              "threshold_pairs": 15,
+              "threshold_false_matches": 70,
+              "threshold_penalty": 38
+            }
+          ]
+        },
+        "speed_scale_120pct": {
+          "threshold": 0.4719023006459017,
+          "genuine_accept_rate": 0.47058823529411764,
+          "false_nonmatch_rate": 0.5294117647058824,
+          "false_nonmatch_ci95": [
+            0.3027222825520205,
+            0.7475255559843532
+          ],
+          "false_match_rate": 0.003676470588235294,
+          "false_match_ci95": [
+            5.5343885085238975e-05,
+            0.02256797226109919
+          ],
+          "genuine_matches": 32,
+          "genuine_scored": 68,
+          "impostor_matches": 1,
+          "impostor_scored": 272,
+          "gap_comparison": [
+            {
+              "target": 8,
+              "best_lookup": 3,
+              "best_lookup_at_least": 3,
+              "best_lookup_at_most": 3,
+              "smallest_threshold": 60,
+              "threshold_pairs": 8,
+              "threshold_false_matches": 10,
+              "threshold_penalty": 7
+            },
+            {
+              "target": 12,
+              "best_lookup": 15,
+              "best_lookup_at_least": 15,
+              "best_lookup_at_most": 15,
+              "smallest_threshold": 71,
+              "threshold_pairs": 12,
+              "threshold_false_matches": 31,
+              "threshold_penalty": 16
+            },
+            {
+              "target": 15,
+              "best_lookup": 31,
+              "best_lookup_at_least": 31,
+              "best_lookup_at_most": 31,
+              "smallest_threshold": 85,
+              "threshold_pairs": 15,
+              "threshold_false_matches": 57,
+              "threshold_penalty": 26
+            }
+          ]
+        }
+      }
+    },
+    "ratio_normalized": {
+      "calibrated_threshold": 0.619258,
+      "conditions": {
+        "natural": {
+          "threshold": 0.6192577540928349,
+          "genuine_accept_rate": 0.8529411764705882,
+          "false_nonmatch_rate": 0.14705882352941177,
+          "false_nonmatch_ci95": [
+            0.0371938060578237,
+            0.35026658248397413
+          ],
+          "false_match_rate": 0.04411764705882353,
+          "false_match_ci95": [
+            0.016976053954761962,
+            0.09161471515351871
+          ],
+          "genuine_matches": 58,
+          "genuine_scored": 68,
+          "impostor_matches": 12,
+          "impostor_scored": 272,
+          "gap_comparison": [
+            {
+              "target": 8,
+              "best_lookup": 1,
+              "best_lookup_at_least": 1,
+              "best_lookup_at_most": 1,
+              "smallest_threshold": 49,
+              "threshold_pairs": 9,
+              "threshold_false_matches": 1,
+              "threshold_penalty": 0
+            },
+            {
+              "target": 12,
+              "best_lookup": 7,
+              "best_lookup_at_least": 7,
+              "best_lookup_at_most": 7,
+              "smallest_threshold": 58,
+              "threshold_pairs": 12,
+              "threshold_false_matches": 8,
+              "threshold_penalty": 1
+            },
+            {
+              "target": 15,
+              "best_lookup": 18,
+              "best_lookup_at_least": 18,
+              "best_lookup_at_most": 18,
+              "smallest_threshold": 70,
+              "threshold_pairs": 15,
+              "threshold_false_matches": 28,
+              "threshold_penalty": 10
+            }
+          ]
+        },
+        "additive_shift_25ms": {
+          "threshold": 0.6192577540928349,
+          "genuine_accept_rate": 0.7352941176470589,
+          "false_nonmatch_rate": 0.2647058823529412,
+          "false_nonmatch_ci95": [
+            0.08695616443523696,
+            0.525565815296303
+          ],
+          "false_match_rate": 0.06985294117647059,
+          "false_match_ci95": [
+            0.02902911436324577,
+            0.13729815993199046
+          ],
+          "genuine_matches": 50,
+          "genuine_scored": 68,
+          "impostor_matches": 19,
+          "impostor_scored": 272,
+          "gap_comparison": [
+            {
+              "target": 8,
+              "best_lookup": 3,
+              "best_lookup_at_least": 3,
+              "best_lookup_at_most": 3,
+              "smallest_threshold": 54,
+              "threshold_pairs": 8,
+              "threshold_false_matches": 8,
+              "threshold_penalty": 5
+            },
+            {
+              "target": 12,
+              "best_lookup": 16,
+              "best_lookup_at_least": 16,
+              "best_lookup_at_most": 16,
+              "smallest_threshold": 63,
+              "threshold_pairs": 12,
+              "threshold_false_matches": 24,
+              "threshold_penalty": 8
+            },
+            {
+              "target": 15,
+              "best_lookup": 27,
+              "best_lookup_at_least": 27,
+              "best_lookup_at_most": 27,
+              "smallest_threshold": 76,
+              "threshold_pairs": 15,
+              "threshold_false_matches": 65,
+              "threshold_penalty": 38
+            }
+          ]
+        },
+        "speed_scale_120pct": {
+          "threshold": 0.6192577540928349,
+          "genuine_accept_rate": 0.8529411764705882,
+          "false_nonmatch_rate": 0.14705882352941177,
+          "false_nonmatch_ci95": [
+            0.0371938060578237,
+            0.35026658248397413
+          ],
+          "false_match_rate": 0.04411764705882353,
+          "false_match_ci95": [
+            0.016976053954761962,
+            0.09161471515351871
+          ],
+          "genuine_matches": 58,
+          "genuine_scored": 68,
+          "impostor_matches": 12,
+          "impostor_scored": 272,
+          "gap_comparison": [
+            {
+              "target": 8,
+              "best_lookup": 1,
+              "best_lookup_at_least": 1,
+              "best_lookup_at_most": 1,
+              "smallest_threshold": 49,
+              "threshold_pairs": 9,
+              "threshold_false_matches": 1,
+              "threshold_penalty": 0
+            },
+            {
+              "target": 12,
+              "best_lookup": 7,
+              "best_lookup_at_least": 7,
+              "best_lookup_at_most": 7,
+              "smallest_threshold": 58,
+              "threshold_pairs": 12,
+              "threshold_false_matches": 8,
+              "threshold_penalty": 1
+            },
+            {
+              "target": 15,
+              "best_lookup": 18,
+              "best_lookup_at_least": 18,
+              "best_lookup_at_most": 18,
+              "smallest_threshold": 70,
+              "threshold_pairs": 15,
+              "threshold_false_matches": 28,
+              "threshold_penalty": 10
+            }
+          ]
+        }
+      }
+    }
+  },
+  "cli_verified_actions": []
+}

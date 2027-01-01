@@ -189,6 +189,8 @@ fn continuity_profile(
 
 /// Returns the state, the distance, how many features could be compared, and the reason.
 #[pyfunction]
+#[pyo3(signature = (comparator, reference, values, mask, names, units, mode, shift_normalize = false))]
+#[allow(clippy::too_many_arguments)]
 fn continuity_comparison(
     comparator: Comparator<'_>,
     reference: Reference,
@@ -197,6 +199,7 @@ fn continuity_comparison(
     names: Vec<String>,
     units: Vec<String>,
     mode: &str,
+    shift_normalize: bool,
 ) -> PyResult<(&'static str, Option<f64>, usize, String)> {
     let population = comparator.population()?;
     let enrolled = features(reference.feature_names, reference.units)?;
@@ -204,21 +207,29 @@ fn continuity_comparison(
     let profile = Profile::new(enrolled, reference.feature_medians, enrolled_mode);
     let profile = profile.map_err(to_py_err)?;
     let probe = samples(values, mask, names, units)?;
-    Ok(
-        match population.compare(&profile, &probe, input_mode(mode)?) {
-            Ok(found) => {
-                let reason = "scored_1to1_comparison".to_owned();
-                ("issued", Some(found.value), found.features, reason)
-            }
-            Err(why) => {
-                let shared = match why {
-                    NoDistance::FewFeatures { shared, .. } => shared,
-                    _ => 0,
-                };
-                (state(why.kind()), None, shared, why.to_string())
-            }
-        },
-    )
+    let mode = input_mode(mode)?;
+    let outcome = if shift_normalize {
+        population.compare_shift_normalized(&profile, &probe, mode)
+    } else {
+        population.compare(&profile, &probe, mode)
+    };
+    Ok(match outcome {
+        Ok(found) => {
+            let reason = if shift_normalize {
+                "scored_1to1_shift_normalized".to_owned()
+            } else {
+                "scored_1to1_comparison".to_owned()
+            };
+            ("issued", Some(found.value), found.features, reason)
+        }
+        Err(why) => {
+            let shared = match why {
+                NoDistance::FewFeatures { shared, .. } => shared,
+                _ => 0,
+            };
+            (state(why.kind()), None, shared, why.to_string())
+        }
+    })
 }
 
 fn state(missing: Missing) -> &'static str {

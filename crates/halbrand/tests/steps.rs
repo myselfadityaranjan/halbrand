@@ -102,7 +102,12 @@ fn a_study_goes_from_its_records_to_the_final_test() {
     };
     assert_eq!(
         best.estimators,
-        ["logistic", "residual_logistic", "single_feature", "white_tree"]
+        [
+            "logistic",
+            "residual_logistic",
+            "single_feature",
+            "white_tree"
+        ]
     );
 
     let fit = study.fit(&TREE).unwrap();

@@ -135,10 +135,18 @@ class RobustContinuityComparator:
         units: Sequence[str],
         probe_input_mode: str = "mouse_keyboard",
         slice_name: str = "familiar",
+        shift_normalize: bool = False,
     ) -> ContinuityComparison:
         """The distance between a probe and the claimed profile, or the reason why there is none."""
         state, distance, overlap, reason = _core.continuity_comparison(
-            self, reference, probe_samples, probe_mask, feature_names, units, probe_input_mode
+            self,
+            reference,
+            probe_samples,
+            probe_mask,
+            feature_names,
+            units,
+            probe_input_mode,
+            shift_normalize,
         )
         consistent = None
         if distance is not None and self.threshold_ is not None:

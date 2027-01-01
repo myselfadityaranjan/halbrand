@@ -690,3 +690,137 @@ proptest! {
         prop_assert_eq!(found.map(|threshold| threshold.distance), best);
     }
 }
+
+#[test]
+fn shift_normalized_comparison_cancels_additive_device_offset() {
+    use halbrand_anor::{InputMode, PhysicalUnit};
+    use halbrand_hollin::continuity::{Feature, Population, Rules, Samples};
+
+    let features = ["h1", "h2", "dd1", "dd2", "ud1"]
+        .map(|name| Feature {
+            name: name.to_owned(),
+            unit: PhysicalUnit::Milliseconds,
+        })
+        .to_vec();
+    let pop_rows = vec![
+        vec![Some(80.0), Some(95.0), Some(140.0), Some(165.0), Some(55.0)],
+        vec![Some(82.0), Some(94.0), Some(142.0), Some(163.0), Some(57.0)],
+        vec![
+            Some(110.0),
+            Some(130.0),
+            Some(210.0),
+            Some(190.0),
+            Some(90.0),
+        ],
+        vec![
+            Some(112.0),
+            Some(128.0),
+            Some(208.0),
+            Some(192.0),
+            Some(88.0),
+        ],
+        vec![Some(65.0), Some(75.0), Some(120.0), Some(115.0), Some(45.0)],
+        vec![Some(67.0), Some(76.0), Some(118.0), Some(117.0), Some(46.0)],
+    ];
+    let people = ["p1", "p1", "p2", "p2", "p3", "p3"]
+        .map(String::from)
+        .to_vec();
+    let pop_samples = Samples::new(features.clone(), pop_rows).unwrap();
+    let pop = Population::learn(&pop_samples, &people, Rules::default()).unwrap();
+
+    // Enroll genuine user at baseline device timing
+    let enroll = Samples::new(
+        features.clone(),
+        vec![
+            vec![Some(80.0), Some(95.0), Some(140.0), Some(165.0), Some(55.0)],
+            vec![Some(81.0), Some(95.0), Some(139.0), Some(166.0), Some(55.0)],
+            vec![Some(79.0), Some(96.0), Some(141.0), Some(164.0), Some(56.0)],
+        ],
+    )
+    .unwrap();
+    let profile = pop.enroll(&enroll, InputMode::MouseKeyboard).unwrap();
+
+    // Same user on a Bluetooth keyboard adding +40 ms constant latency to every key timing!
+    let shifted_probe = Samples::new(
+        features.clone(),
+        vec![
+            vec![
+                Some(120.0),
+                Some(135.0),
+                Some(180.0),
+                Some(205.0),
+                Some(95.0),
+            ],
+            vec![
+                Some(121.0),
+                Some(135.0),
+                Some(179.0),
+                Some(206.0),
+                Some(95.0),
+            ],
+            vec![
+                Some(119.0),
+                Some(136.0),
+                Some(181.0),
+                Some(204.0),
+                Some(96.0),
+            ],
+        ],
+    )
+    .unwrap();
+    let impostor_probe = Samples::new(
+        features,
+        vec![
+            vec![
+                Some(110.0),
+                Some(130.0),
+                Some(210.0),
+                Some(190.0),
+                Some(90.0),
+            ],
+            vec![
+                Some(111.0),
+                Some(129.0),
+                Some(209.0),
+                Some(191.0),
+                Some(89.0),
+            ],
+            vec![
+                Some(109.0),
+                Some(131.0),
+                Some(211.0),
+                Some(189.0),
+                Some(91.0),
+            ],
+        ],
+    )
+    .unwrap();
+
+    let raw_genuine = pop
+        .compare(&profile, &shifted_probe, InputMode::MouseKeyboard)
+        .unwrap();
+    let norm_genuine = pop
+        .compare_shift_normalized(&profile, &shifted_probe, InputMode::MouseKeyboard)
+        .unwrap();
+    let norm_impostor = pop
+        .compare_shift_normalized(&profile, &impostor_probe, InputMode::MouseKeyboard)
+        .unwrap();
+    assert!(raw_genuine.value > 1.0);
+    assert!(norm_genuine.value < 1e-9);
+    assert!(norm_impostor.value > 0.3);
+
+    // Ratio normalization cancels multiplicative 1.25x speed scaling!
+    let scaled_rows = enroll
+        .rows()
+        .iter()
+        .map(|row| row.iter().map(|v| v.map(|x| x * 1.25)).collect())
+        .collect();
+    let scaled = Samples::new(enroll.features().to_vec(), scaled_rows).unwrap();
+    let ratio_enroll = enroll.ratio_normalize();
+    let ratio_scaled = scaled.ratio_normalize();
+    for (a, b) in ratio_enroll.rows().iter().zip(ratio_scaled.rows()) {
+        for (va, vb) in a.iter().zip(b) {
+            assert!((va.unwrap() - vb.unwrap()).abs() < 1e-9);
+        }
+    }
+}
