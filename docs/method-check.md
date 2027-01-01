@@ -138,7 +138,7 @@ If no run of the study says its version, the report only warns about it. If you 
 
 If an agent has a habit in one repository only, 50 tasks from there say little more than one. So if the study names the groups of its tasks, each group counts once, however many tasks it has. The classifier never learns from one task of a group and is tested on another.
 
-With few groups there is little to learn from. Fewer than 10 are never enough, and a NO nearly always takes at least 30.
+With few groups there is little to learn from. Fewer than 10 are never enough, and a NO takes at least 30.
 
 If the tasks are related and the study does not name the groups, the check cannot notice it. Its answers are then [wrong more often](#with-related-tasks).
 

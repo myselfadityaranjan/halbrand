@@ -140,7 +140,7 @@ impl Verdict {
             }
             Self::TooFewTasks => {
                 "Run both agents on more independent tasks in both harnesses. A check takes at \
-                 least 10, and a NO nearly always 30 or more."
+                 least 10, and a NO at least 30."
             }
             Self::VersionsDiffer => {
                 "Run them in the same version of at least one harness, and record it."
@@ -467,8 +467,8 @@ impl Comparison {
         let advice = match (self.verdict, self.enough_with_held_back) {
             (Verdict::TooFewTasks, true) => Some(
                 "Run both agents on more independent tasks in both harnesses. With the ones that \
-                 are kept for later tests, there would be enough to check, but a NO nearly \
-                 always takes at least 30.",
+                 are kept for later tests, there would be enough to check, but a NO takes at \
+                 least 30.",
             ),
             (_, true) => Some(
                 "The tasks that are kept for later tests should be enough. To use them, make the \
@@ -2404,15 +2404,14 @@ YES. The gap between the scores of these agents changes with the harness.
         assert_eq!(
             said,
             "-> Run both agents on more tasks in both harnesses. With the ones that are kept for \
-             later tests, there would be enough to check, but a NO nearly always takes at least \
-             30."
+             later tests, there would be enough to check, but a NO takes at least 30."
         );
         // 9 of 100 seen and 11% more make 9.99.
         let (_, said) = advice_after_a_plan((0.0, 0.0), 9, 11);
         assert_eq!(
             said,
             "-> Run both agents on more tasks in both harnesses. A check takes at least 10, and a \
-             NO nearly always 30 or more."
+             NO at least 30."
         );
     }
 
