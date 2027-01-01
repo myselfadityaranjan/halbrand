@@ -3,6 +3,7 @@
 import copy
 import pickle
 from dataclasses import asdict, replace
+from pathlib import Path
 
 import pytest
 
@@ -256,3 +257,106 @@ def test_comparisons_made_by_hand_are_checked() -> None:
             select_continuity_threshold([bad])
         with pytest.raises(ValueError, match=message):
             evaluate_continuity_cohort([bad], 1.0)
+
+
+def test_continuity_cli_and_shift_normalization(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from halbrand import cli
+
+    cohort = {
+        "features": ["h1", "h2", "dd1", "dd2", "ud1"],
+        "units": ["milliseconds"] * 5,
+        "population": [
+            {"person": "p1", "rows": [[80, 95, 140, 165, 55], [82, 94, 142, 163, 57]]},
+            {"person": "p2", "rows": [[110, 130, 210, 190, 90], [112, 128, 208, 192, 88]]},
+            {"person": "p3", "rows": [[65, 75, 120, 115, 45], [67, 76, 118, 117, 46]]},
+        ],
+        "enroll": [
+            {
+                "person": "u1",
+                "rows": [
+                    [80, 95, 140, 165, 55],
+                    [81, 95, 139, 166, 55],
+                    [79, 96, 141, 164, 56],
+                ],
+            },
+            {
+                "person": "u2",
+                "rows": [
+                    [110, 130, 210, 190, 90],
+                    [111, 129, 209, 191, 89],
+                    [109, 131, 211, 189, 91],
+                ],
+            },
+        ],
+        "calibration_probes": [
+            {
+                "reference_id": "u1",
+                "is_genuine": True,
+                "rows": [[80, 95, 140, 165, 55]] * 3,
+            },
+            {
+                "reference_id": "u2",
+                "is_genuine": True,
+                "rows": [[110, 130, 210, 190, 90]] * 3,
+            },
+            {
+                "reference_id": "u1",
+                "is_genuine": False,
+                "rows": [[110, 130, 210, 190, 90]] * 3,
+            },
+            {
+                "reference_id": "u2",
+                "is_genuine": False,
+                "rows": [[80, 95, 140, 165, 55]] * 3,
+            },
+        ],
+        "eval_probes": [
+            {
+                "reference_id": "u1",
+                "is_genuine": True,
+                "rows": [[105, 120, 165, 190, 80]] * 3,  # +25ms device shift!
+            },
+            {
+                "reference_id": "u2",
+                "is_genuine": True,
+                "rows": [[135, 155, 235, 215, 115]] * 3,  # +25ms device shift!
+            },
+            {
+                "reference_id": "u1",
+                "is_genuine": False,
+                "rows": [[135, 155, 235, 215, 115]] * 3,
+            },
+            {
+                "reference_id": "u2",
+                "is_genuine": False,
+                "rows": [[105, 120, 165, 190, 80]] * 3,
+            },
+        ],
+    }
+    cohort_file = tmp_path / "cohort.json"
+    cohort_file.write_text(json.dumps(cohort), encoding="utf-8")
+
+    for action in ("enroll", "calibrate", "evaluate", "gap"):
+        capfd.readouterr()
+        rc = cli.main(
+            [
+                "continuity",
+                str(cohort_file),
+                "--action",
+                action,
+                "--shift-normalize",
+                "--json",
+            ]
+        )
+        assert rc == 0
+        payload = json.loads(capfd.readouterr().out)
+        assert payload["command"] == "continuity"
+        assert payload["action"] == action
+        if action == "evaluate":
+            # Under +25ms device shift, shift-normalization accepts 100% genuine and 0% impostor.
+            assert payload["evaluation"]["mate"]["rate"] == 1.0
+            assert payload["evaluation"]["false_match_rate"] == 0.0

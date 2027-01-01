@@ -233,6 +233,7 @@ def continuity_comparison(
     names: Sequence[str],
     units: Sequence[str],
     mode: str,
+    shift_normalize: bool = False,
 ) -> tuple[str, float | None, int, str]: ...
 def choose_continuity_threshold(
     compared: Sequence[ContinuityComparison], max_false_match_rate: float

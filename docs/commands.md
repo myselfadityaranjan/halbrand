@@ -21,6 +21,7 @@ These are for [recognition studies](recognise.md), which train a model to name a
 | [`test`](#halbrand-test) | Scores the trained models on the test tasks |
 | [`compare`](#halbrand-compare) | Compares two tested studies on the runs that they share |
 | [`withdraw`](#halbrand-withdraw) | Stops using the records of a run or a participant |
+| [`continuity`](#halbrand-continuity) | Checks whether later sessions match one enrolled profile (Protocol B) |
 
 `halbrand --version` prints the version, and `halbrand --help` prints the list of commands.
 
@@ -286,4 +287,24 @@ Usage: `halbrand withdraw [OPTIONS] --reason <REASON> <STUDY> <RECORD>`
 <!-- run -->
 ```sh
 halbrand withdraw study.hb task-01/editor/quick --reason requested
+```
+
+## `halbrand continuity`
+
+Runs Protocol B 1-to-1 continuity checks (enrolling profiles, calibrating a distance threshold, evaluating probes, or measuring the lookup-vs-threshold gap). [Human continuity](continuity.md) explains the method.
+
+Usage: `halbrand continuity [OPTIONS] <INPUT>`
+
+| Argument or option | Default | Meaning |
+| --- | --- | --- |
+| `<INPUT>` | required | JSON file describing features, population samples, enrolled profiles, and probes. |
+| `--action <ACTION>` | `evaluate` | Step to run: `enroll`, `calibrate`, `evaluate` or `gap`. |
+| `--shift-normalize` | off | Subtract per-probe median feature offset to cancel additive cross-device latency shifts. |
+| `--ratio-normalize` | off | Divide each sample row by its positive median to cancel multiplicative speed shifts. |
+| `--max-false-match <RATE>` | `0.05` | Maximum false-match rate allowed when choosing a distance threshold, from 0 to 1. |
+| `--json` | off | Print the full report as JSON. |
+
+<!-- not run: it needs a continuity cohort JSON file -->
+```sh
+halbrand continuity cohort.json --action evaluate --shift-normalize
 ```

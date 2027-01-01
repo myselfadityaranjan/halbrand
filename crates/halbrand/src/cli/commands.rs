@@ -50,6 +50,7 @@ pub(super) fn run(command: Command, stop: &StopSignal) -> Result {
         Command::Test(args) => test(&args, stop),
         Command::Compare(args) => compare(&args, stop),
         Command::Withdraw(args) => withdraw(&args, stop),
+        Command::Continuity(args) => continuity(&args, stop),
     }
 }
 
@@ -480,6 +481,275 @@ fn withdraw(args: &args::Withdraw, stop: &StopSignal) -> Result {
         }
         text
     })
+}
+
+fn continuity(args: &args::Continuity, stop: &StopSignal) -> Result {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use halbrand_anor::{InputMode, PhysicalUnit};
+    use halbrand_estel::{profile_threshold_gap, Limits};
+    use halbrand_hollin::continuity::{
+        choose_threshold, evaluate as eval_continuity, Comparison, Feature, Population, Rules,
+        Samples,
+    };
+    use serde::Deserialize;
+
+    stop.check()?;
+
+    #[derive(Deserialize)]
+    struct NamedSamples {
+        person: String,
+        #[serde(default = "default_mode")]
+        input_mode: InputMode,
+        rows: Vec<Vec<Option<f64>>>,
+    }
+    #[derive(Deserialize)]
+    struct ProbeSpec {
+        reference_id: String,
+        is_genuine: bool,
+        #[serde(default = "default_mode")]
+        input_mode: InputMode,
+        rows: Vec<Vec<Option<f64>>>,
+    }
+    #[derive(Deserialize)]
+    struct CohortInput {
+        features: Vec<String>,
+        units: Vec<PhysicalUnit>,
+        population: Vec<NamedSamples>,
+        #[serde(default)]
+        enroll: Vec<NamedSamples>,
+        #[serde(default)]
+        calibration_probes: Vec<ProbeSpec>,
+        #[serde(default)]
+        eval_probes: Vec<ProbeSpec>,
+        #[serde(default)]
+        threshold: Option<f64>,
+    }
+    fn default_mode() -> InputMode {
+        InputMode::MouseKeyboard
+    }
+
+    let raw = fs::read_to_string(&args.input)
+        .map_err(|e| failed(format!("cannot read {}: {e}", shown(&args.input))))?;
+    let cohort: CohortInput = serde_json::from_str(&raw)
+        .map_err(|e| failed(format!("cannot parse {}: {e}", shown(&args.input))))?;
+    if cohort.features.len() != cohort.units.len() {
+        return Err(failed(
+            "features and units must have the same length in continuity input",
+        ));
+    }
+    let feats: Vec<Feature> = cohort
+        .features
+        .into_iter()
+        .zip(cohort.units)
+        .map(|(name, unit)| Feature { name, unit })
+        .collect();
+
+    let mut pop_rows = Vec::new();
+    let mut pop_people = Vec::new();
+    for entry in &cohort.population {
+        for row in &entry.rows {
+            pop_rows.push(row.clone());
+            pop_people.push(entry.person.clone());
+        }
+    }
+    let mut pop_samples =
+        Samples::new(feats.clone(), pop_rows).map_err(|e| failed(e.to_string()))?;
+    if args.ratio_normalize {
+        pop_samples = pop_samples.ratio_normalize();
+    }
+    let population = Population::learn(&pop_samples, &pop_people, Rules::default())
+        .map_err(|e| failed(e.to_string()))?;
+
+    let mut profiles = BTreeMap::new();
+    for entry in &cohort.enroll {
+        let mut s =
+            Samples::new(feats.clone(), entry.rows.clone()).map_err(|e| failed(e.to_string()))?;
+        if args.ratio_normalize {
+            s = s.ratio_normalize();
+        }
+        let prof = population
+            .enroll(&s, entry.input_mode)
+            .map_err(|e| failed(e.to_string()))?;
+        profiles.insert(entry.person.clone(), prof);
+    }
+
+    let score_probes = |specs: &[ProbeSpec]| -> Result<Vec<Comparison>> {
+        let mut out = Vec::with_capacity(specs.len());
+        for spec in specs {
+            let profile = profiles.get(&spec.reference_id).ok_or_else(|| {
+                failed(format!(
+                    "probe references unknown enrolled profile '{}'",
+                    spec.reference_id
+                ))
+            })?;
+            let mut s = Samples::new(feats.clone(), spec.rows.clone())
+                .map_err(|e| failed(e.to_string()))?;
+            if args.ratio_normalize {
+                s = s.ratio_normalize();
+            }
+            let dist = if args.shift_normalize {
+                population.compare_shift_normalized(profile, &s, spec.input_mode)
+            } else {
+                population.compare(profile, &s, spec.input_mode)
+            };
+            let outcome = dist.map(|d| d.value).map_err(|why| why.kind());
+            out.push(
+                Comparison::new(spec.reference_id.clone(), spec.is_genuine, outcome)
+                    .map_err(|e| failed(e.to_string()))?,
+            );
+        }
+        Ok(out)
+    };
+
+    match args.action {
+        args::ContinuityAction::Enroll => {
+            let enrolled: Vec<Value> = profiles
+                .iter()
+                .map(|(id, p)| json!({ "reference_id": id, "medians": p.medians() }))
+                .collect();
+            let report = json!({
+                "action": "enroll",
+                "shift_normalize": args.shift_normalize,
+                "ratio_normalize": args.ratio_normalize,
+                "enrolled_count": enrolled.len(),
+                "warnings": population.warnings(),
+                "profiles": enrolled,
+            });
+            show(args.json, "continuity", &report, || {
+                format!(
+                    "Enrolled {} profiles ({} features, shift_normalize={}, ratio_normalize={}).",
+                    profiles.len(),
+                    feats.len(),
+                    args.shift_normalize,
+                    args.ratio_normalize
+                )
+            })
+        }
+        args::ContinuityAction::Calibrate => {
+            let cal = score_probes(&cohort.calibration_probes)?;
+            let chosen =
+                choose_threshold(&cal, args.max_false_match).map_err(|e| failed(e.to_string()))?;
+            let report = json!({
+                "action": "calibrate",
+                "max_false_match": args.max_false_match,
+                "shift_normalize": args.shift_normalize,
+                "ratio_normalize": args.ratio_normalize,
+                "threshold": chosen.as_ref().map(|t| t.distance),
+                "warning": chosen.as_ref().and_then(|t| t.warning.clone()),
+                "calibration_probes": cal.len(),
+            });
+            show(args.json, "continuity", &report, || match chosen {
+                Some(t) => format!(
+                    "Calibrated continuity threshold: {:.4} (max false match {:.1}%).",
+                    t.distance,
+                    args.max_false_match * 100.0
+                ),
+                None => {
+                    "No distance threshold matched any genuine probe within the false-match limit."
+                        .to_owned()
+                }
+            })
+        }
+        args::ContinuityAction::Evaluate => {
+            let cal = score_probes(&cohort.calibration_probes)?;
+            let threshold = match cohort.threshold {
+                Some(t) => t,
+                None => choose_threshold(&cal, args.max_false_match)
+                    .map_err(|e| failed(e.to_string()))?
+                    .map(|t| t.distance)
+                    .ok_or_else(|| {
+                        failed("no threshold met the false-match limit on calibration_probes")
+                    })?,
+            };
+            let eval_cmp = score_probes(&cohort.eval_probes)?;
+            let evaluated =
+                eval_continuity(&eval_cmp, threshold).map_err(|e| failed(e.to_string()))?;
+            let report = json!({
+                "action": "evaluate",
+                "shift_normalize": args.shift_normalize,
+                "ratio_normalize": args.ratio_normalize,
+                "threshold": threshold,
+                "evaluation": evaluated,
+            });
+            show(args.json, "continuity", &report, || {
+                format!(
+                    "Evaluated {} probes at threshold {:.4}: genuine accept {:.1}%, false match {:.1}%.",
+                    eval_cmp.len(),
+                    threshold,
+                    evaluated.mate.rate.unwrap_or(0.0) * 100.0,
+                    evaluated.false_match_rate.unwrap_or(0.0) * 100.0
+                )
+            })
+        }
+        args::ContinuityAction::Gap => {
+            let mut genuine: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+            let mut nonmates: BTreeMap<String, i64> = BTreeMap::new();
+            let mut assigned_pairs = BTreeSet::new();
+            let mut assigned_nonmates = 0usize;
+            for (idx, spec) in cohort.eval_probes.iter().enumerate() {
+                let profile = profiles.get(&spec.reference_id).ok_or_else(|| {
+                    failed(format!(
+                        "probe references unknown enrolled profile '{}'",
+                        spec.reference_id
+                    ))
+                })?;
+                let mut s = Samples::new(feats.clone(), spec.rows.clone())
+                    .map_err(|e| failed(e.to_string()))?;
+                if args.ratio_normalize {
+                    s = s.ratio_normalize();
+                }
+                let dist = if args.shift_normalize {
+                    population.compare_shift_normalized(profile, &s, spec.input_mode)
+                } else {
+                    population.compare(profile, &s, spec.input_mode)
+                };
+                if spec.is_genuine {
+                    assigned_pairs.insert(spec.reference_id.clone());
+                    if let Ok(d) = dist {
+                        genuine
+                            .entry(spec.reference_id.clone())
+                            .or_default()
+                            .push((d.value * 100.0).round() as i64);
+                    }
+                } else {
+                    assigned_nonmates += 1;
+                    if let Ok(d) = dist {
+                        nonmates.insert(format!("nm-{idx}"), (d.value * 100.0).round() as i64);
+                    }
+                }
+            }
+            let n_profiles = genuine.len();
+            let targets: Vec<usize> = [n_profiles / 2, (n_profiles * 3) / 4, n_profiles]
+                .into_iter()
+                .filter(|&t| t >= 1 && t <= n_profiles)
+                .collect();
+            let gap = profile_threshold_gap(
+                &genuine,
+                &nonmates,
+                assigned_pairs.len().max(n_profiles),
+                assigned_nonmates.max(nonmates.len()),
+                &targets,
+                Limits::default(),
+            )
+            .map_err(|e| failed(e.to_string()))?;
+            let report = json!({
+                "action": "gap",
+                "max_false_match": args.max_false_match,
+                "shift_normalize": args.shift_normalize,
+                "ratio_normalize": args.ratio_normalize,
+                "gap": gap,
+            });
+            show(args.json, "continuity", &report, || {
+                format!(
+                    "Protocol B lookup-vs-threshold gap: {} eligible profiles, {} nonmates, {} targets compared.",
+                    gap.eligible_pairs,
+                    gap.eligible_nonmates,
+                    gap.comparison.len()
+                )
+            })
+        }
+    }
 }
 
 #[cfg(test)]

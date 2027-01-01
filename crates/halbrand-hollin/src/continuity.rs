@@ -204,6 +204,16 @@ impl Samples {
         Ok(Self { features, rows })
     }
 
+    /// The features in the order of each sample row.
+    pub fn features(&self) -> &[Feature] {
+        &self.features
+    }
+
+    /// The sample rows (each cell is `Some(value)` when present or `None` when missing).
+    pub fn rows(&self) -> &[Vec<Option<f64>>] {
+        &self.rows
+    }
+
     /// The median of every feature that has at least so many values.
     fn medians(&self, least: usize) -> Vec<Option<f64>> {
         let columns = 0..self.features.len();
@@ -565,6 +575,91 @@ impl Population {
             value: mean(&gaps),
             features: shared,
         })
+    }
+
+    /// Shift-normalized distance between a probe and the claimed profile.
+    ///
+    /// Subtracts the within-session median signed difference across shared features (when at least
+    /// three features overlap) before averaging scaled residuals, cancelling constant additive
+    /// cross-device latency offsets without requiring device labels.
+    pub fn compare_shift_normalized(
+        &self,
+        profile: &Profile,
+        probe: &Samples,
+        input_mode: InputMode,
+    ) -> std::result::Result<Distance, NoDistance> {
+        if !self.rules.input_modes.contains(&input_mode) {
+            return Err(NoDistance::InputModeNotAllowed(input_mode));
+        }
+        if input_mode != profile.input_mode {
+            return Err(NoDistance::OtherInputMode);
+        }
+        for features in [&probe.features, &self.features] {
+            if !same_names(features, &profile.features) {
+                return Err(NoDistance::OtherFeatures);
+            }
+            if *features != profile.features {
+                return Err(NoDistance::OtherUnits);
+            }
+        }
+        let needed = self.rules.min_samples.get();
+        if probe.rows.len() < needed {
+            let found = probe.rows.len();
+            return Err(NoDistance::FewSamples { found, needed });
+        }
+        let probed = probe.medians(needed);
+        let pairs = profile.medians.iter().zip(&probed).zip(&self.scales);
+        let diffs: Vec<(f64, f64)> = pairs
+            .filter_map(|((enrolled, probed), scale)| {
+                Some(((*probed)? - (*enrolled)?, (*scale)?.value))
+            })
+            .collect();
+        let (shared, needed) = (diffs.len(), self.rules.min_features.get());
+        if shared < needed {
+            return Err(NoDistance::FewFeatures { shared, needed });
+        }
+        let shift = if shared >= 3 {
+            let raw_diffs: Vec<f64> = diffs.iter().map(|(d, _)| *d).collect();
+            median(&raw_diffs).unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let gaps: Vec<f64> = diffs.iter().map(|(d, s)| (d - shift).abs() / s).collect();
+        Ok(Distance {
+            value: mean(&gaps),
+            features: shared,
+        })
+    }
+}
+
+impl Samples {
+    /// Divides each sample row by its positive row median (converting units to `Ratio`) so
+    /// multiplicative typing-speed shifts cancel across sessions or fatigue levels.
+    pub fn ratio_normalize(&self) -> Self {
+        let features = self
+            .features
+            .iter()
+            .map(|f| Feature {
+                name: f.name.clone(),
+                unit: PhysicalUnit::Ratio,
+            })
+            .collect();
+        let rows = self
+            .rows
+            .iter()
+            .map(|row| {
+                let positives: Vec<f64> = row
+                    .iter()
+                    .filter_map(|v| v.filter(|x| *x > 0.0 && x.is_finite()))
+                    .collect();
+                let denom = median(&positives).filter(|d| *d > 1e-9);
+                match denom {
+                    Some(d) => row.iter().map(|v| v.map(|x| x / d)).collect(),
+                    None => vec![None; row.len()],
+                }
+            })
+            .collect();
+        Self { features, rows }
     }
 }
 

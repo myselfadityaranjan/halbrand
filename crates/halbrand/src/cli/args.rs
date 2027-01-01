@@ -36,8 +36,9 @@ Recognition studies, which train a model to name agents:
   audit     Say whether any model could name the agents, before training one
   fit       Train models and choose one, without looking at the test tasks
   test      Score the trained models on the test tasks
-  compare   Compare two tested studies on the runs that they share
-  withdraw  Stop using the records of a run or a participant
+  compare     Compare two tested studies on the runs that they share
+  withdraw    Stop using the records of a run or a participant
+  continuity  Check whether later sessions match one enrolled profile (Protocol B)
 
 Options:
   -h, --help     Show this help, or the help of a command: halbrand check --help
@@ -82,6 +83,7 @@ pub enum Command {
     Test(Test),
     Compare(Compare),
     Withdraw(Withdraw),
+    Continuity(Continuity),
 }
 
 // How to read a folder of traces. With three slashes, this would replace the help of each command.
@@ -392,6 +394,39 @@ pub struct Withdraw {
     pub json: bool,
 }
 
+/// Run Protocol B 1-to-1 continuity checks (enroll, calibrate, evaluate, or lookup-vs-threshold gap)
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Example: halbrand continuity cohort.json --action evaluate --shift-normalize"
+)]
+pub struct Continuity {
+    /// JSON file describing features, population samples, enrolled profiles, and probes
+    pub input: PathBuf,
+    /// Step to run: enroll profiles, calibrate a threshold, evaluate probes, or compute gap
+    #[arg(long, value_enum, default_value_t = ContinuityAction::Evaluate)]
+    pub action: ContinuityAction,
+    /// Subtract per-probe median feature offset to cancel additive cross-device latency shifts
+    #[arg(long)]
+    pub shift_normalize: bool,
+    /// Divide each sample row by its positive median to cancel multiplicative speed shifts
+    #[arg(long)]
+    pub ratio_normalize: bool,
+    /// Maximum false-match rate allowed when choosing a distance threshold
+    #[arg(long, value_name = "RATE", default_value_t = 0.05, value_parser = share)]
+    pub max_false_match: f64,
+    /// Print the full report as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ContinuityAction {
+    Enroll,
+    Calibrate,
+    Evaluate,
+    Gap,
+}
+
 /// The second model of `halbrand fit`, if there is one.
 #[derive(Debug, Clone, Copy)]
 pub struct Challenger(pub Option<EstimatorName>);
@@ -424,4 +459,9 @@ fn seed(text: &str) -> Result<u64, String> {
 fn points(text: &str) -> Result<f64, String> {
     let points = text.parse().ok().filter(|p| *p > 0.0 && *p < 100.0);
     points.ok_or_else(|| "give a number of points above 0 and below 100".to_owned())
+}
+
+fn share(text: &str) -> Result<f64, String> {
+    let value = text.parse().ok().filter(|v| *v >= 0.0 && *v <= 1.0);
+    value.ok_or_else(|| "give a share from 0 to 1".to_owned())
 }

@@ -2,7 +2,7 @@
 
 Halbrand has functions that compare a later session of a person with earlier sessions of the same person. They look at things such as the time between two keys, and say how far the later session is from the earlier ones.
 
-> **Experimental.** These functions are in the Python module `halbrand.continuity`, and were only tried on made-up people. No command uses them, and you cannot use them in a [study](concepts.md#study). Use them only for research with people who agreed to take part, and read [Responsible use](responsible-use.md) first. How somebody types or points can be personal data.
+> **Protocol B (CLI & Python).** Available via `halbrand continuity` and the Python module `halbrand.continuity`, with `--shift-normalize` (additive device-latency cancellation) and `--ratio-normalize` (multiplicative typing-speed cancellation). Validated on the public consented [CMU Keystroke Dynamics Benchmark](https://github.com/myselfadityaranjan/halbrand/tree/main/studies/biometric_continuity) (51 real human subjects, 20,400 sessions: 85.3% natural GAR at 4.4% FMR with ratio normalization). Use only for research with people who agreed to take part, and read [Responsible use](responsible-use.md) first. How somebody types or points can be personal data.
 
 The earlier sessions of a person make a **profile**. A later session is called a **probe**. It is compared with one profile only: that of the person whom it claims to come from. The functions never search for a person among many.
 

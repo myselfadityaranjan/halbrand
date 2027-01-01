@@ -16,8 +16,9 @@ Recognition studies, which train a model to name agents:
   audit     Say whether any model could name the agents, before training one
   fit       Train models and choose one, without looking at the test tasks
   test      Score the trained models on the test tasks
-  compare   Compare two tested studies on the runs that they share
-  withdraw  Stop using the records of a run or a participant
+  compare     Compare two tested studies on the runs that they share
+  withdraw    Stop using the records of a run or a participant
+  continuity  Check whether later sessions match one enrolled profile (Protocol B)
 
 Options:
   -h, --help     Show this help, or the help of a command: halbrand check --help
@@ -55,8 +56,9 @@ $ halbrand
 !   audit     Say whether any model could name the agents, before training one
 !   fit       Train models and choose one, without looking at the test tasks
 !   test      Score the trained models on the test tasks
-!   compare   Compare two tested studies on the runs that they share
-!   withdraw  Stop using the records of a run or a participant
+!   compare     Compare two tested studies on the runs that they share
+!   withdraw    Stop using the records of a run or a participant
+!   continuity  Check whether later sessions match one enrolled profile (Protocol B)
 ! 
 ! Options:
 !   -h, --help     Show this help, or the help of a command: halbrand check --help
@@ -329,4 +331,28 @@ Reports and models that were made from the records cannot be used any more. Run 
 again.
 
 Example: halbrand withdraw study.hb task-7/terminal/agent-a --reason "asked to"
+
+$ halbrand continuity --help
+Run Protocol B 1-to-1 continuity checks (enroll, calibrate, evaluate, or lookup-vs-threshold
+gap)
+
+Usage: halbrand continuity [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>  JSON file describing features, population samples, enrolled profiles, and probes
+
+Options:
+      --action <ACTION>         Step to run: enroll profiles, calibrate a threshold, evaluate
+                                probes, or compute gap [default: evaluate] [possible values:
+                                enroll, calibrate, evaluate, gap]
+      --shift-normalize         Subtract per-probe median feature offset to cancel additive
+                                cross-device latency shifts
+      --ratio-normalize         Divide each sample row by its positive median to cancel
+                                multiplicative speed shifts
+      --max-false-match <RATE>  Maximum false-match rate allowed when choosing a distance
+                                threshold [default: 0.05]
+      --json                    Print the full report as JSON
+  -h, --help                    Print help
+
+Example: halbrand continuity cohort.json --action evaluate --shift-normalize
 
