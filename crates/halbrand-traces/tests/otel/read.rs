@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::slice;
 
+use halbrand_math::assert_no_square;
 use halbrand_traces::{read_traces, Actions, Spans, ToolMap, Trace, TraceError};
 use serde_json::{json, Map, Value};
 
 use crate::build::{
     agent, and, call, export, in_trace, named, of_instance, span, with, written_by,
 };
-use crate::speed::assert_no_square;
 
 macro_rules! fixture {
     ($name:literal) => {

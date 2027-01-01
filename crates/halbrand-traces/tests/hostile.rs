@@ -1,18 +1,15 @@
 //! Files that are damaged, or made to break a reader. None may stop the program, or keep it busy.
 
-#[path = "../../speed.rs"]
-mod speed;
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use halbrand_math::assert_no_square;
 use halbrand_traces::{plan_study, read_folder, Layout, ToolMap, CUTOFFS};
 use proptest::prelude::*;
 use proptest::sample::Index;
 use serde_json::{json, Value};
-use speed::assert_no_square;
 use tempfile::TempDir;
 
 macro_rules! fixtures {

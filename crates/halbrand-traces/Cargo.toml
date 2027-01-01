@@ -29,6 +29,7 @@ unicode-normalization.workspace = true
 walkdir.workspace = true
 
 [dev-dependencies]
+halbrand-math.workspace = true
 peak_alloc.workspace = true
 proptest.workspace = true
 tempfile.workspace = true

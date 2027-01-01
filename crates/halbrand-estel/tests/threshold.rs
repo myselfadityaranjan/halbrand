@@ -1,14 +1,11 @@
 //! The threshold comparison against every rule and every threshold there is.
 
-#[path = "../../speed.rs"]
-mod speed;
-
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
 use halbrand_estel::{profile_threshold_gap, Limits, ProfileGapReport};
+use halbrand_math::assert_no_square;
 use proptest::prelude::*;
-use speed::assert_no_square;
 
 fn gap(
     genuine: &[Vec<i64>],

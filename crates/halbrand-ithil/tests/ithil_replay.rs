@@ -1,12 +1,9 @@
-#[path = "../../speed.rs"]
-mod speed;
-
 use halbrand_anor::{
     AssessmentState, ClockDomain, InputMode, ObservationRecord, PhysicalUnit, QualityFlag,
     MAX_EXACT_INTEGER,
 };
 use halbrand_ithil::{replay_trial, IthilError, QuarantinePolicy, ReplayConfig, ReplaySummary};
-use speed::assert_no_square;
+use halbrand_math::assert_no_square;
 
 fn ev(seq: u64, kind: &str, occurred_ms: i64, available_ms: i64) -> ObservationRecord {
     ObservationRecord::new("t-01", seq, kind, occurred_ms, available_ms)

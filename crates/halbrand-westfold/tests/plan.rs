@@ -1,8 +1,6 @@
 //! What a plan says about a study, and which mistakes it catches.
 
 mod common;
-#[path = "../../speed.rs"]
-mod speed;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,13 +9,13 @@ use std::time::Instant;
 
 use common::{add, add_task, crossed, parts, plan_and_store, record, study};
 use halbrand_anor::{LabelSource, TerminalStatus};
+use halbrand_math::assert_no_square;
 use halbrand_westfold::{
     check_factor, check_splits, check_tables, plan, plan_until, setup_shortcut, CoverageStatus,
     FactorStatus, LeftOut, MissingSlot, PlanReport, SetupShortcut, SplitRole, Step, StudyTables,
     TrialSplitRow, WarningCode, WestfoldError,
 };
 use proptest::prelude::*;
-use speed::assert_no_square;
 
 fn report(tables: &StudyTables) -> PlanReport {
     plan(tables).unwrap().report

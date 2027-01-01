@@ -6,6 +6,8 @@
 pub mod logistic;
 mod numbers;
 mod random;
+mod speed;
 
 pub use numbers::{deviation, dot, largest, mean, median, quantile, sum, Matrix, TIE};
 pub use random::{mix, Rng};
+pub use speed::assert_no_square;

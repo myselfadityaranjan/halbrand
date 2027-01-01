@@ -1,11 +1,8 @@
 //! Which shared action a shell command counts as.
 
-#[path = "../../speed.rs"]
-mod speed;
-
+use halbrand_math::assert_no_square;
 use halbrand_traces::{read_script, shell_action, Action};
 use proptest::prelude::*;
-use speed::assert_no_square;
 
 #[track_caller]
 fn check(action: Action, commands: &[&str]) {

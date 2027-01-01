@@ -1,9 +1,6 @@
 //! The solver against every rule there is, on tables small enough to try them all, and against
 //! answers known in advance on large ones.
 
-#[path = "../../speed.rs"]
-mod speed;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
@@ -15,8 +12,8 @@ use halbrand_estel::{
     FrontierPoint, FrontierPointStatus, FrontierReport, FrontierStatus, FrontierTable, Groups,
     Limits, SolverConfig, StopReason, Witness, MAX_ENUM_WIDTH, MAX_EXAMPLE_NAMES,
 };
+use halbrand_math::assert_no_square;
 use proptest::prelude::*;
-use speed::assert_no_square;
 
 const LABELS: [&str; 2] = ["A", "B"];
 

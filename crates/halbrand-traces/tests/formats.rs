@@ -1,12 +1,9 @@
 //! What each trace format says the agent did. The files in `fixtures` are made up.
 
-#[path = "../../speed.rs"]
-mod speed;
-
+use halbrand_math::assert_no_square;
 use halbrand_traces::{read_traces, Actions, Origin, Outcome, ToolMap, Trace, TraceError};
 use proptest::prelude::*;
 use serde_json::{json, Value};
-use speed::assert_no_square;
 
 /// A made-up trace.
 macro_rules! fixture {
