@@ -15,12 +15,11 @@ We never tried this import on the runs of a real agent. We wrote it from source 
 | Family | For LangGraph and LangChain | For the OpenAI Agents SDK | What Halbrand cannot see |
 |---|---|---|---|
 | OpenTelemetry's own, 1.4b0 | `opentelemetry-instrumentation-genai-langchain` | `opentelemetry-instrumentation-genai-openai-agents` | The arguments, unless you [ask for them](#programs-that-halbrand-knows). Handoffs in the OpenAI Agents SDK |
-| OpenInference, 0.1.94 and 2.9.4 | `openinference-instrumentation-langchain` | `openinference-instrumentation-openai-agents` | In LangGraph and LangChain, the arguments of a call that has only one, if this is a text |
+| OpenInference, 0.1.94 and 2.9.4 | `openinference-instrumentation-langchain` | `openinference-instrumentation-openai-agents` | Nothing known; single bare-text arguments in LangGraph are read for single-argument tool rules |
 | OpenLLMetry, 0.64.2 | `opentelemetry-instrumentation-langchain` | `opentelemetry-instrumentation-openai-agents` | In the OpenAI Agents SDK, handoffs and who made a call. The calls of a subagent count as calls of the agent |
 
 - **Use the same family for all harnesses.** Otherwise, what a library leaves out looks like a difference between the harnesses.
 - **Take OpenInference if your agents hand work over to each other**, and OpenTelemetry's own packages if they do not.
-- **Look out for a shell that takes only the command.** With OpenInference, Halbrand cannot read this one argument in LangGraph, so it does not know what the commands did. OpenTelemetry's own packages record it if you [ask for it](#programs-that-halbrand-knows). If you need OpenInference, sort the shell [as `run`](import.md#tools-that-halbrand-does-not-know) for all harnesses. Otherwise they look different even if the agents do the same.
 - **Trace CrewAI with OpenInference.** OpenLLMetry records only its calls to MCP servers. If a run has other calls too, they are missing, and nothing warns you.
 
 The import warns if different libraries wrote the spans. This happens even within one family, because each harness has a package of its own. Then compare a file of each harness: do both have the arguments, the handoffs and the calls of subagents?
@@ -163,16 +162,17 @@ Programs do not agree yet on how a span says that it is a call of a tool, and th
 | Codex 0.180.0 | `codex.tool.phase` = `dispatch` | never, and [its runs are refused](#codex-and-gemini-cli) |
 | Gemini CLI 0.74.1 | `gen_ai.operation.name` = `tool_call` | only with its setting `telemetry.traces`, and long ones are cut. [Its runs are refused](#codex-and-gemini-cli) |
 | OpenHands SDK 1.73.1, through Laminar | `lmnr.span.type` = `TOOL` | yes, but all tools of MCP servers are called `MCPToolAction` |
-| OpenInference of 2026-12-28 | `openinference.span.kind` = `TOOL` | yes, with [one exception](#choose-a-library) |
-| OpenLLMetry 0.64.2 | the convention, or `traceloop.span.kind` = `tool` | yes |
-| LangSmith 0.14.9 | the convention, or `langsmith.span.kind` = `tool` | yes, but they can only be read if they are JSON |
+| OpenInference of 2026-12-28 | `openinference.span.kind` = `TOOL` | yes |
+| OpenLLMetry 0.64.2 | the convention, or `traceloop.span.kind` = `tool`, or `gen_ai.operation.name` = `handoff` | yes |
+| LangSmith 0.18.5 | the convention, or `langsmith.span.kind` = `tool` | yes, but they can only be read if they are JSON |
 | AI SDK 7.1.23 | the convention, or the name `ai.toolCall` | yes |
-| Pydantic AI 2.85.0 | the convention, or the name `running tool` | yes |
-| Strands Agents 1.71.0 | the convention | yes |
+| Pydantic AI 2.85.0 | the convention | yes |
+| Strands Agents 1.72.0 | the convention | yes |
 | CrewAI 1.15.56 | the convention | yes |
 | Google ADK 2.17.1 | the convention | yes before version 2.13. Since then, only with `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY` |
 | Copilot Chat of 2026-12-29 | the convention | only with its setting `captureContent`. Without it, commands are there but cut at 256 characters |
 | Microsoft Agent Framework 1.29.0 | the convention | only with `ENABLE_SENSITIVE_DATA` |
+| AutoGen 0.7.5 | the convention | never |
 
 "The convention" is the one in the first row. Other programs work too if they follow it.
 
@@ -221,23 +221,21 @@ The import gives a reason for each refused run. Many start with "its spans do no
 | The import says | What happened | What to do |
 |---|---|---|
 | the run did not end by itself | An [error that the agent did not cause](#how-a-run-ended) ended it. The import adds the name of the error | Run the task again |
-| the span of its agent is missing or has no end | The program was stopped, or did not send its last spans | Let the program [end by itself](#write-the-spans-into-files). If it writes no span of the agent, add a span `invoke_agent` around the run |
-| spans are missing that can have stood in it | Another span was lost or filtered out while the run went on. It can have been a call | Export all spans of the trace |
-| its agent can be only a part of a graph, a crew or a conversation | The span around the agent is missing. The program was stopped, the span was filtered out, or a thread lost the context of the trace | Export that span, and pass the context on to threads. If there is no such span, write a span `invoke_workflow` around the run |
+| a span of its trace is missing or has no end | The program was stopped, its last spans were not sent, or something left spans out | Let the program [end by itself](#write-the-spans-into-files) and export all spans of the trace |
+| its agent works for a team, a crew or a conversation whose span is not around it | The span around the agent is missing, filtered out, or a thread lost trace context | Keep the whole run in one trace with all of its spans, or write a span with `gen_ai.operation.name` = `invoke_workflow` around it |
 | a span lost attributes | The span had more attributes than the limit, so it can have been a call | Raise `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT` |
-| the span above several of its agents is missing | The agents can be one run or several | Export that span, or give each run a trace of its own |
-| it began below a missing span while something else in its trace went on | The agent can be a subagent | Export all spans, or give each run a trace of its own |
-| several steps of its trace made calls and none is marked as an agent | A job started several graphs or chains, a service answered several requests, or one run has several steps and no span of an agent | Write a span `invoke_agent` around each run, or name its conversation |
-| its spans name several conversations, but not all of them say which | Some questions or calls belong to no conversation | Name the conversation of all of them, with the same attribute |
-| another run in the file names the same conversation | Both went on at the same time, or nothing shows that they did not. They can be parts of one run | Keep the whole run in one trace. If they are two runs, write a file for each |
-| an agent or a graph in another agent made calls, but no call started it | The inner agent can be a subagent, or it can have taken over the work. Google ADK writes this if an agent calls `transfer_to_agent` | Start subagents in the call of a tool. Put agents that work together side by side below a span `invoke_workflow` |
-| another program made calls for its agent | The agent sent a request to another program, and nothing says which of the two chose the calls | Write a span `execute_tool` around the request, or a span `invoke_agent` in the other program |
-| several programs recorded its calls, and their clocks can differ | The calls have more than one `service.name`, or a service made them for several requests | Record all calls of an agent in one program, for example with a span `execute_tool` around each request. If one instance of a service answered all requests, let it name itself in `service.instance.id` |
-| two calls at the same time can be one that was recorded twice | Two libraries traced the same tools, or a client of MCP recorded a call beside the one of the agent | Trace with one library, or put the span of the client below the call |
-| a call of '...' was recorded that can be one of its own | A server, a gateway or a thread recorded a call without a link to an agent. It can stand in any trace of the file | Pass the context of the trace on, so that the span stands below the call of the agent. Or leave out the spans of MCP servers |
-| two calls began in the same moment and one ended in it | The clock was too coarse to show which one came first | Record the times of the spans more exactly |
+| no span says that an agent made its calls | Calls have no enclosing agent span, so they can be one run, several, or a part of one | Write a span with `gen_ai.operation.name` = `invoke_agent` around each run, or name its conversation (`gen_ai.conversation.id`) |
+| its spans name several conversations, but no span of an agent stands around them | Several conversations appear without an enclosing agent span | Write a span with `gen_ai.operation.name` = `invoke_agent` around each run |
+| another run in the file names the same conversation | Both went on at the same time, or nothing shows that one ended before the other began | Keep the whole run in one trace, or write a file for each run |
+| an agent that works itself has another one inside it that made calls | The inner agent can be a subagent, or it can have taken over the work. Google ADK writes this if an agent calls `transfer_to_agent` | Start subagents in the call of a tool, and put agents that work together side by side below a span with `gen_ai.operation.name` = `invoke_workflow` |
+| an agent began while a call of another one went on, but does not stand in it | Nothing shows whether it is a subagent or a part of the run | Trace with a library that puts subagents into the call that started them |
+| it ends with the call of a tool and not with an answer of the model | The program was stopped or its last spans were not sent | End the program so that all spans are sent |
+| the model asked for more calls than there are spans of calls | The program was stopped or could not send some tool spans | End the program so that all spans are sent, and export all of them |
+| several programs recorded it, and their clocks can differ | Spans span multiple `service.name` values without a single controlling program | Record the agent and all of its calls in one program, for example with a span with `gen_ai.operation.name` = `execute_tool` around each request |
+| several libraries recorded its calls | Two libraries traced the same tools so a call can be counted twice | Trace the calls of tools with one library |
+| a client of MCP recorded its calls and not the library that traced the agent | Calls of non-MCP tools can be missing | Trace with a library that records all calls |
+| a call of '...' was recorded that can be one of its own | A server, a gateway or a thread recorded a call without a link to an agent | Pass the context of the trace on so the span stands below the call, or leave out the spans of MCP |
 | several of its runs have the same ids | The program calls `random.seed` with the same number each time, and OpenTelemetry for Python takes its ids from there | Write each run into a file of its own, and number the files with `{run}` in the layout |
-| it holds no tool call of the agent itself | All calls belong to subagents, or to no agent. The program can have been stopped before it sent the span of its agent | Let the program [end by itself](#write-the-spans-into-files). If it writes no span of the agent, write a span `invoke_agent` around the run |
 | none of its spans is the call of a tool in a form that Halbrand knows | The agent called no tool, or your program uses names that Halbrand does not know | If the agent did call tools, please [report](https://github.com/myselfadityaranjan/halbrand/issues) the names in the message |
 | it records calls as '...', a form that Halbrand does not know | A span names a tool, but its operation is new | Please report it. Until Halbrand knows it, write such runs in [our own format](import.md#a-format-you-can-write-yourself) |
 | the span of a tool call has no ... | The name of the tool or the start of the call is missing | Record both. The name belongs into `gen_ai.tool.name` |
@@ -245,6 +243,7 @@ The import gives a reason for each refused run. Many start with "its spans do no
 | an OpenTelemetry file without spans cannot be read | The file has only logs or metrics | Export the traces |
 | the output of a console exporter | It is not OTLP JSON | Let the collector write the file |
 | OTLP in its binary form | It is not OTLP JSON | Let the collector write the file |
+| an error of the model | The model's service failed on the last question | Run the task again |
 
 Three more things can help you to find the cause:
 

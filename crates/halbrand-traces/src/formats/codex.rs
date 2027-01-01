@@ -26,6 +26,14 @@ fn kind(entry: &Value) -> Option<&str> {
     entry.get("type")?.as_str()
 }
 
+/// Whether this is what a subagent did, which has a file of its own beside that of its agent.
+pub(super) fn is_of_subagent(entries: &[Value]) -> bool {
+    let start = entries
+        .iter()
+        .find(|entry| kind(entry) == Some("session_meta"));
+    start.is_some_and(|start| start.pointer("/payload/source/subagent").is_some())
+}
+
 pub(super) fn read(entries: &[Value], context: Context) -> Trace {
     let first = |wanted: &str, place: &str| {
         let of_kind = |entry: &&Value| kind(entry) == Some(wanted);
@@ -74,12 +82,14 @@ fn read_actions(entries: &[Value], mut recorder: Recorder) -> Result<Actions, Tr
     let mut seen = BTreeSet::new();
     // What ended the last turn, if the agent did not go on after it.
     let mut stopped = None;
+    let mut is_open = false;
+    let message = message_of_user(entries);
     for entry in entries {
         let Some(payload) = entry.get("payload") else {
             continue;
         };
         match (kind(entry), kind(payload)) {
-            (Some("event_msg"), Some("user_message")) => turns.push(Turn::new()),
+            (Some("event_msg"), _) if message(payload) => turns.push(Turn::new()),
             // The user took these turns back.
             (Some("event_msg"), Some("thread_rolled_back")) => {
                 let count = payload.get("num_turns").and_then(Value::as_u64);
@@ -87,7 +97,14 @@ fn read_actions(entries: &[Value], mut recorder: Recorder) -> Result<Actions, Tr
                 turns.truncate(turns.len().saturating_sub(count).max(1));
                 stopped = None;
             }
-            (Some("event_msg"), Some(of)) => stopped = stop(of, payload).or(stopped),
+            (Some("event_msg"), Some(of)) => {
+                is_open = match of {
+                    "task_started" | "turn_started" => true,
+                    "task_complete" | "turn_complete" | "turn_aborted" => false,
+                    _ => is_open,
+                };
+                stopped = stop(of, payload).or(stopped);
+            }
             (Some("response_item"), Some(of)) => {
                 let id = payload.get("call_id").and_then(Value::as_str);
                 let at = entry.get("timestamp").and_then(millis);
@@ -121,7 +138,22 @@ fn read_actions(entries: &[Value], mut recorder: Recorder) -> Result<Actions, Tr
         Some(reason) if !OWN_ERRORS.contains(&&*reason) => Err(TraceError::CutShort {
             reason: Some(reason),
         }),
+        None if is_open => Err(TraceError::CutShort { reason: None }),
         _ => Ok(recorder.finish(None)),
+    }
+}
+
+/// Finds the messages of the user. Newer versions write them as items only.
+fn message_of_user(entries: &[Value]) -> fn(&Value) -> bool {
+    let is_event = |payload: &Value| kind(payload) == Some("user_message");
+    let is_item = |payload: &Value| {
+        let of = payload.pointer("/item/type");
+        kind(payload) == Some("item_completed") && of.is_some_and(|of| of == "UserMessage")
+    };
+    let mut payloads = entries.iter().filter_map(|entry| entry.get("payload"));
+    match payloads.any(is_event) {
+        true => is_event,
+        false => is_item,
     }
 }
 

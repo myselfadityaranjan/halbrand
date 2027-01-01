@@ -1,29 +1,29 @@
 //! Traces of OpenTelemetry in OTLP JSON, which many tools can write.
 
-mod links;
 mod names;
 mod runs;
-mod same;
 mod span;
+mod tree;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter::successors;
 
 use halbrand_anor::shortened;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 
-use self::links::Role;
 use self::names::{
     AGENT_NAME, ANY_TOOLS, CONVERSATION, KINDS, MODEL, OPERATION, SERVICE, TOOL_CALLS,
 };
 use self::runs::{find_runs, Found, Run};
 use self::span::{read_spans, Programs, Span};
+use self::tree::{Role, Tree};
 use super::outage::{refuse_outage, refuse_outage_code};
 use super::Traces;
 use crate::action::Actions;
 use crate::json::parse_json;
-use crate::recorder::{Recorder, Step};
+use crate::recorder::Recorder;
 use crate::spans::{Spans, NAMES_SHOWN, SHOWN};
 use crate::tools::is_name;
 use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
@@ -31,6 +31,9 @@ use crate::trace::{Context, Origin, Outcome, Trace, TraceError};
 /// What an export can hold.
 const SIGNALS: [&str; 3] = ["resourceSpans", "resourceLogs", "resourceMetrics"];
 const NANOSECONDS_PER_MS: u64 = 1_000_000;
+/// What the names of errors hold with which a model refuses what an agent sent. Any other error of
+/// its last question ended the run from outside.
+const OWN_ERRORS: [&str; 3] = ["BadRequest", "ContextWindow", "ContextLength"];
 
 /// Whether these are the lines of an export, which can hold logs and metrics between the spans.
 pub(super) fn is_export(lines: &[Value]) -> bool {
@@ -56,27 +59,18 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
     if spans.is_empty() {
         return Err(TraceError::NoSpans);
     }
-    let Found {
-        mut runs,
-        roles,
-        of_subagents,
-        outside,
-        without_calls,
-    } = find_runs(&spans)?;
+    let tree = Tree::new(&spans)?;
+    let mut found = find_runs(&tree);
+    let mut runs = std::mem::take(&mut found.runs);
     let file = File {
-        spans: &spans,
-        roles: &roles,
-        of_subagents,
-        outside,
+        tree,
+        found,
         context,
     };
     if runs.is_empty() {
         return Err(file.no_calls(0, 0..spans.len()));
     }
-    runs.sort_by_cached_key(|run| {
-        let starts = run.spans.iter().filter_map(|at| spans[*at].start);
-        starts.min()
-    });
+    runs.sort_by_cached_key(|run| run.spans.iter().filter_map(|at| spans[*at].start).min());
     let traces = runs.iter().zip(1..).map(|(run, number)| {
         let mut trace = file.read(run);
         trace.origin.repeat = (number > 1).then(|| number.to_string());
@@ -86,38 +80,34 @@ pub(crate) fn read(lines: &[Value], context: Context) -> Traces {
     if let Some(first) = traces.first_mut().and_then(|t| t.origin.spans.as_mut()) {
         let others = lines.iter().filter(|line| line.get(SIGNALS[0]).is_none());
         first.skipped_lines = others.count();
-        first.traces_without_calls = without_calls;
-        first.calls_of_subagents += of_subagents;
-        first.calls_outside = outside;
+        first.traces_without_calls = file.found.without_calls;
+        first.calls_of_subagents += file.found.of_subagents;
+        first.calls_outside = file.found.outside;
         first.unknown_operations = file.unknown_operations();
     }
     Ok(traces)
 }
 
-/// The spans of a file, and what each of them is.
-struct File<'a> {
-    spans: &'a [Span<'a>],
-    roles: &'a [Role<'a>],
-    /// How many calls were made in traces of subagents.
-    of_subagents: usize,
-    /// How many calls belong to no agent.
-    outside: usize,
+/// The spans of a file, and what was found in them besides the runs.
+struct File<'s, 'a> {
+    tree: Tree<'s, 'a>,
+    found: Found,
     context: Context<'a>,
 }
 
-impl File<'_> {
+impl<'a> File<'_, 'a> {
+    fn of<'t>(&'t self, places: &'t [usize]) -> impl Iterator<Item = &'t Span<'a>> {
+        places.iter().map(|at| &self.tree.spans[*at])
+    }
+
     fn read(&self, run: &Run) -> Trace {
-        let agent = run.agent.map(|at| &self.spans[at]);
-        let all = || agent.into_iter().chain(self.of(&run.spans));
-        let first = |names| all().find_map(|span| span.first(names));
+        let agent = run.agent.map(|at| &self.tree.spans[at]);
+        let first = |names| self.of(&run.spans).find_map(|span| span.first(names));
         let conversation = first(CONVERSATION);
-        let service = all().find_map(|span| span.service);
-        let last_agents = self.last_agents(run);
-        let named = |agent: &&Span| agent.first(AGENT_NAME).is_some();
-        let agents = self.agents(run).filter(named);
-        let outermost = agents.min_by_key(|agent| (agent.start, Reverse(agent.end)));
+        let service = self.of(&run.spans).find_map(|span| span.service);
+        let mut agents = run.spans.iter().filter(|at| self.tree.is_agent(**at));
         let names = [
-            outermost.and_then(|agent| agent.first(AGENT_NAME)),
+            agents.find_map(|at| self.tree.spans[*at].first(AGENT_NAME)),
             service.map(|service| (SERVICE, service)),
             conversation,
         ];
@@ -129,21 +119,20 @@ impl File<'_> {
                 .collect(),
             conversation: conversation.map(|(_, id)| id.to_owned()),
             has_agent: agent.is_some(),
-            lacks_spans: run.lacks_spans,
             calls_of_subagents: run.of_subagents,
             ..Spans::default()
         };
-        let actions = self.read_actions(run, &last_agents, &mut found);
+        let actions = self.read_actions(run, &mut found);
+        // The convention asks for the error that ended the work of an agent. Others leave it out. An
+        // error that is left here is not known.
+        let says_end = |agent: &Span| {
+            let operation = agent.text(OPERATION).unwrap_or_default();
+            operation.starts_with("invoke_") && self.agent_errors(run).next().is_none()
+        };
         Trace {
             origin: Origin {
                 model: first(MODEL).map(|(_, model)| model.to_owned()),
-                // The convention asks for the error that ended the work of an agent. Others leave
-                // it out. An error that is left here is not known.
-                says_end: !last_agents.is_empty()
-                    && last_agents.iter().all(|agent| {
-                        let operation = agent.text(OPERATION).unwrap_or_default();
-                        operation.starts_with("invoke_") && agent.error().is_none()
-                    }),
+                says_end: agent.is_some_and(says_end),
                 spans: Some(found),
                 ..Origin::default()
             },
@@ -152,54 +141,57 @@ impl File<'_> {
         }
     }
 
-    fn of<'s>(&'s self, places: &'s [usize]) -> impl Iterator<Item = &'s Span<'s>> {
-        places.iter().map(|at| &self.spans[*at])
+    /// The last thing that an agent of the run did.
+    fn last_work(&self, run: &Run) -> Option<usize> {
+        let work = run.spans.iter().copied();
+        let work = work.filter(|at| self.tree.roles[*at].is_work());
+        work.max_by_key(|at| self.tree.spans[*at].start)
     }
 
-    /// The agents of a run, without its subagents. That is more than one only if the topmost one
-    /// started the others.
-    fn agents<'s>(&'s self, run: &'s Run) -> impl Iterator<Item = &'s Span<'s>> {
-        let is_agent = |at: &&usize| matches!(self.roles[**at], Role::Agent(_));
-        let agents = run.spans.iter().filter(is_agent);
-        agents.map(|at| &self.spans[*at])
+    /// The errors of the agent that worked last and of those around it. One that worked before can
+    /// have handed over to it, whatever its error was.
+    fn agent_errors(&self, run: &Run) -> impl Iterator<Item = &'a str> + '_ {
+        let around = |at: usize| self.tree.places[at].agent;
+        let last = self.last_work(run).and_then(around).or(run.agent);
+        successors(last, move |at| around(*at)).filter_map(|at| self.tree.spans[at].error())
     }
 
-    /// Those of them that say how the run ended, or the steps if no agent stands around it. If
-    /// another one started after one had ended, the run went on, whatever happened to the first.
-    fn last_agents<'s>(&'s self, run: &'s Run) -> Vec<&'s Span<'s>> {
-        let is_step = |at: &&usize| matches!(self.roles[**at], Role::Step);
-        let steps = run.spans.iter().filter(is_step);
-        let steps = steps.map(|at| &self.spans[*at]);
-        let all: Vec<_> = self.agents(run).chain(steps).collect();
-        let last_start = all.iter().filter_map(|agent| agent.start).max();
-        let is_last = |agent: &&Span| {
-            agent.start >= last_start || agent.end.is_none_or(|end| Some(end) > last_start)
-        };
-        all.into_iter().filter(is_last).collect()
+    /// Refuses a run that an error of the model's service ended.
+    fn check_end(&self, run: &Run) -> Result<(), TraceError> {
+        for error in self.agent_errors(run) {
+            refuse_outage(Some(error))?;
+            refuse_outage_code(Some(error))?;
+        }
+        let last = self.last_work(run);
+        let question = last.filter(|at| matches!(self.tree.roles[*at], Role::Question));
+        let question = question.map(|at| &self.tree.spans[at]);
+        let error = question.and_then(|span| span.error().or_else(|| span.exception()));
+        let is_own = |error: &&str| OWN_ERRORS.iter().any(|name| error.contains(name));
+        match error.filter(|error| !is_own(error)) {
+            Some(error) => Err(TraceError::CutShort {
+                reason: Some(match error {
+                    "" => "an error of the model".to_owned(),
+                    error => shortened(error, SHOWN),
+                }),
+            }),
+            None => Ok(()),
+        }
     }
 
-    fn read_actions(
-        &self,
-        run: &Run,
-        last_agents: &[&Span],
-        found: &mut Spans,
-    ) -> Result<Actions, TraceError> {
+    fn read_actions(&self, run: &Run, found: &mut Spans) -> Result<Actions, TraceError> {
         if let Some(doubt) = &run.doubt {
             return Err(doubt.clone());
         }
-        for error in last_agents.iter().map(|agent| agent.error()) {
-            refuse_outage(error)?;
-            refuse_outage_code(error)?;
-        }
+        self.check_end(run)?;
         if run.calls.is_empty() {
             return Err(self.no_calls(run.of_subagents, run.spans.iter().copied()));
         }
         let mut calls = Vec::new();
         for at in &run.calls {
-            let Role::Call(call) = self.roles[*at] else {
+            let Role::Call(call) = self.tree.roles[*at] else {
                 continue;
             };
-            let span = &self.spans[*at];
+            let span = &self.tree.spans[*at];
             let lacks = |what| TraceError::Structure {
                 problem: format!("the span of a tool call has no {what}"),
             };
@@ -215,7 +207,6 @@ impl File<'_> {
         let mut recorder = Recorder::new(tools.of(harness, &tables));
         let (mut times, mut steps) = (Vec::new(), Vec::new());
         for (start, tool, span, call) in calls {
-            found.lacks_ends |= span.end.is_none();
             if call.never_ran {
                 recorder.request();
                 found.calls_not_run += 1;
@@ -224,33 +215,17 @@ impl File<'_> {
             let arguments = span.arguments();
             found.calls += 1;
             found.calls_without_arguments += usize::from(arguments.is_none());
-            let library = span.written_by.map(|name| shortened(name, SHOWN));
-            found.written_by.extend(library);
+            found.written_by = span.written_by.map(|name| shortened(name, SHOWN));
             times.push((start, span.end.unwrap_or(start)));
             let step = recorder.read(tool, &arguments.map_or(Value::Null, Value::Object));
-            steps.push((start, step, tool, span.end));
+            steps.push((start, step, tool));
         }
-        // Spans are written when they end. Some clocks count only milliseconds, so calls at the same
-        // time can have the same start.
+        // Spans are written when they end. Some clocks count only milliseconds, so two calls can have
+        // the same start.
         steps.sort_unstable();
-        for at_once in steps.chunk_by(|one, other| one.0 == other.0) {
-            let is_over = |call: &(u64, Step, &str, Option<u64>)| call.3 == Some(call.0);
-            let ends = at_once.first().zip(at_once.last());
-            let others = ends.filter(|(one, other)| (one.1, one.2) != (other.1, other.2));
-            if let Some((one, other)) = others.filter(|_| at_once.iter().any(is_over)) {
-                return Err(TraceError::NotProven {
-                    problem: format!(
-                        "two calls began in the same moment and one ended in it, so nothing says \
-                         which came first: '{}' and '{}'. Record the times of spans more exactly",
-                        shortened(one.2, SHOWN),
-                        shortened(other.2, SHOWN)
-                    ),
-                });
-            }
-            for (start, step, tool, _) in at_once {
-                let ms = i64::try_from(start / NANOSECONDS_PER_MS).ok();
-                recorder.add((*tool).to_owned(), *step, ms);
-            }
+        for (start, step, tool) in steps {
+            let ms = i64::try_from(start / NANOSECONDS_PER_MS).ok();
+            recorder.add(tool.to_owned(), step, ms);
         }
         times.sort_unstable();
         found.overlapping_calls = overlapping(&times);
@@ -259,7 +234,7 @@ impl File<'_> {
 
     /// Operations that Halbrand does not know, one of which could be the call of a tool.
     fn unknown_operations(&self) -> BTreeSet<String> {
-        let unknown = self.roles.iter().filter_map(|role| match role {
+        let unknown = self.tree.roles.iter().filter_map(|role| match role {
             Role::Unknown(name) if is_name(name) => Some(*name),
             // It can be a text that somebody wrote.
             Role::Unknown(_) => Some("one that is no plain name"),
@@ -275,14 +250,14 @@ impl File<'_> {
         of_subagents: usize,
         places: impl Iterator<Item = usize> + Clone,
     ) -> TraceError {
-        let of_subagents = of_subagents + self.of_subagents;
-        if of_subagents + self.outside > 0 {
+        let of_subagents = of_subagents + self.found.of_subagents;
+        if of_subagents + self.found.outside > 0 {
             return TraceError::OnlyOthers {
                 of_subagents,
-                outside: self.outside,
+                outside: self.found.outside,
             };
         }
-        let spans = || places.clone().map(|at| &self.spans[at]);
+        let spans = || places.clone().map(|at| &self.tree.spans[at]);
         let kinds = KINDS
             .iter()
             .flat_map(|(kind, _)| spans().filter_map(|span| span.text(kind)));
@@ -347,9 +322,9 @@ fn overlapping(calls: &[(u64, u64)]) -> usize {
 pub(super) fn refuse_other_forms(entries: &[Value]) -> Result<(), TraceError> {
     let is_span = |entry: &Value| {
         let of_python = entry.pointer("/context/trace_id").is_some();
-        let of_javascript = entry.get("spanId").is_some() || entry.get("_spanContext").is_some();
         (of_python && entry.get("start_time").is_some())
-            || (of_javascript && entry.get("startTime").is_some())
+            || (entry.get("spanId").is_some() && entry.get("startTime").is_some())
+            || entry.get("instrumentationScope").is_some()
     };
     match entries.iter().any(is_span) {
         true => Err(other_form(

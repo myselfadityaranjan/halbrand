@@ -8,7 +8,7 @@ All results on real traces come from one public set: about 4,500 readable runs o
 
 ## Reading traces
 
-- **Most formats were never tried on files from real runs.** We tried only mini-swe-agent 1 and OpenHands (lists of messages, and its first event log) on published traces. We wrote the import of the others from source code and documentation. It may refuse a real file or read it wrongly. We had no `.eval` file that Inspect itself wrote. The only traces of OpenTelemetry that we had come from programs in which a script answered in place of a model. If this happens to you, please [tell us](https://github.com/myselfadityaranjan/halbrand/issues/new/choose).
+- **Most formats have not been tried on long runs of real models.** Only mini-swe-agent 1 and OpenHands (lists of messages, and its first event log) were tried on published traces. For the other formats and 15 OpenTelemetry programs, we ran the real programs against a scripted fake model ([`tests/real-traces`](tests/real-traces/README.md)). Claude Code, Copilot Chat, and OpenHands benchmarks (`output.jsonl`) were written from source code and documentation only. If your file is refused or read wrongly, please [tell us](https://github.com/myselfadityaranjan/halbrand/issues/new/choose).
 - **An import knows six actions only:** `read`, `search`, `edit`, `run`, `test` and `other`. For other actions, [build the study from your own records](docs/data-contract.md).
 - **Some published OpenHands runs do not say what the agent did.** Every action in them is recorded as `Action: unknown`. Halbrand refuses these files. In the public set, this is one of the five agents in OpenHands, with 489 traces.
 - **The work of subagents is not read.** Only the call that started them counts. We know this from the code.

@@ -1,0 +1,19 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:${env:COLLECTOR_PORT}
+      grpc:
+        endpoint: 127.0.0.1:${env:COLLECTOR_GRPC_PORT}
+exporters:
+  file:
+    path: ${env:COLLECTOR_FILE}
+    create_directory: true
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [file]

@@ -205,6 +205,9 @@ fn together(lines: Vec<Line>, context: Context) -> Traces {
         return atif_v2::read(&lines, context);
     }
     let entries: Vec<Value> = lines.into_iter().map(|(_, value)| value).collect();
+    if codex::is_of_subagent(&entries) {
+        return Ok(Vec::new());
+    }
     if codex::is_session(&entries) {
         return Ok(vec![codex::read(&entries, context)]);
     }

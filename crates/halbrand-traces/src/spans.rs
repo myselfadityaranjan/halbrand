@@ -23,17 +23,13 @@ pub struct Spans {
     pub names: Vec<(String, String)>,
     /// The conversation that the run belongs to.
     pub conversation: Option<String>,
-    /// The libraries that wrote the calls.
-    pub written_by: BTreeSet<String>,
+    /// The library that wrote the calls.
+    pub written_by: Option<String>,
     /// Kinds of work in the file that Halbrand does not know. Only its first run names them.
     pub unknown_operations: BTreeSet<String>,
     /// Whether one span of an agent stands around the run. Otherwise, it is all that a trace, or one
     /// conversation in it, holds.
     pub has_agent: bool,
-    /// Whether the span above its agent is missing. Nothing shows if that one was an agent as well.
-    pub lacks_spans: bool,
-    /// Whether one of its calls has no end.
-    pub lacks_ends: bool,
     /// The calls that the agent made itself.
     pub calls: usize,
     /// Calls whose arguments are not there, were cut or cannot be read.
@@ -75,14 +71,8 @@ pub struct SpanCounts {
     pub traces_without_calls: usize,
     /// Kinds of work that Halbrand does not know.
     pub unknown_operations: BTreeSet<String>,
-    /// The libraries that wrote the calls of a run, such as `one and other`.
+    /// The libraries that wrote the calls.
     pub written_by: BTreeSet<String>,
-    /// Runs that lack the span above their agent.
-    pub lacking_spans: usize,
-    /// Runs with a call that has no end.
-    pub lacking_ends: usize,
-    /// The file of a run that lacks one of these.
-    pub incomplete_example: Option<String>,
     /// Runs without one span of an agent around them.
     pub without_agent: usize,
     /// The file of one of them.
@@ -127,7 +117,6 @@ impl SpanCounts {
         // The run that counts these for its file can be one that failed.
         let sum_of_all =
             |part: fn(&Spans) -> usize| runs.iter().map(|(_, spans)| part(spans)).sum();
-        let written_by = usable().map(|spans| Vec::from_iter(&spans.written_by));
         let files = files_of_several(&runs);
         Some(Self {
             calls: sum(|spans| spans.calls),
@@ -141,13 +130,9 @@ impl SpanCounts {
                 .iter()
                 .flat_map(|(_, spans)| spans.unknown_operations.clone())
                 .collect(),
-            written_by: written_by
-                .filter(|libraries| !libraries.is_empty())
-                .map(|libraries| list_some(&libraries, NAMES_SHOWN))
+            written_by: usable()
+                .filter_map(|spans| spans.written_by.clone())
                 .collect(),
-            lacking_spans: count(|spans| spans.lacks_spans),
-            lacking_ends: count(|spans| spans.lacks_ends),
-            incomplete_example: example(|spans| spans.lacks_spans || spans.lacks_ends),
             without_agent: count(|spans| !spans.has_agent),
             without_agent_example: example(|spans| !spans.has_agent),
             files_of_several: files.len(),
@@ -195,7 +180,6 @@ pub(crate) fn warnings(cells: &[&Cell]) -> Vec<String> {
     let counts: &Counts = &Vec::from_iter(counts);
     let own = |counts: &SpanCounts| counts.calls;
     let mut warnings = Vec::new();
-    warnings.extend(incomplete(counts));
     warnings.extend(without_agent(counts));
     warnings.extend(several_runs(counts));
     if let Some(shares) = shares(counts, |counts| counts.calls_without_arguments, own) {
@@ -286,37 +270,13 @@ fn shares(
     (!shares.is_empty()).then(|| shares.join(", "))
 }
 
-/// Counts the runs in which steps can be missing.
-fn incomplete(counts: &Counts) -> Option<String> {
-    let example = example(counts, |counts| counts.incomplete_example.as_ref())?;
-    let lacking = [
-        (
-            sum(counts, |counts| counts.lacking_spans),
-            "stand below a span that is missing, so nothing shows whether it was a crew that \
-             started more agents",
-        ),
-        (
-            sum(counts, |counts| counts.lacking_ends),
-            "have a call without an end",
-        ),
-    ];
-    let lacking = lacking.iter().filter(|(count, _)| *count > 0);
-    let lacking: Vec<String> = lacking
-        .map(|(count, what)| format!("{count} {what}"))
-        .collect();
-    Some(format!(
-        "Some runs from OpenTelemetry traces may be incomplete, for example {example}: {}.",
-        lacking.join(", ")
-    ))
-}
-
 /// Counts the runs of which no span says what belongs to them.
 fn without_agent(counts: &Counts) -> Option<String> {
     let example = example(counts, |counts| counts.without_agent_example.as_ref())?;
     Some(format!(
-        "OpenTelemetry traces without the span of an agent: {}, for example {example}. All tool \
-         calls in such a trace count as one run, or as one for each conversation in it. If a trace \
-         holds several runs, name their conversations (gen_ai.conversation.id).",
+        "Runs from OpenTelemetry traces without the span of an agent: {}, for example {example}. \
+         Each holds everything that names its conversation, and nothing shows whether the end of it \
+         is missing.",
         sum(counts, |counts| counts.without_agent)
     ))
 }

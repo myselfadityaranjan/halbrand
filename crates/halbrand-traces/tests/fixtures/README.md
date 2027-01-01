@@ -1,8 +1,10 @@
 # Trace fixtures
 
-Small runs that never happened, written by hand. None of the text comes from a real trace.
+The files in `real/` were written by real programs while a script played the model. `real/PROGRAM/SCENARIO/truth.json` says what happened in each. [`tests/real-traces`](../../../../tests/real-traces/README.md) has the scripts that make them. Their long texts are cut.
 
-Each file follows the source code or the documentation of the harness that writes the format, as it was in December 2026:
+All other files are small runs that never happened, written by hand. None of their text comes from a real trace.
+
+Each of them follows the source code or the documentation of the harness that writes the format, as it was in December 2026:
 
 | File | Written after |
 |---|---|
@@ -21,15 +23,3 @@ Each file follows the source code or the documentation of the harness that write
 | `inspect_zstd.eval` | the same log as Inspect packs it, with a part for each sample |
 | `otel_convention.json` | the GenAI conventions of OpenTelemetry 0.1.0, with a subagent and a call over MCP |
 | `otel_claude_code.jsonl` | spans of Claude Code 2.1.349, with lines in the wrong order |
-| `otel_codex.jsonl` | spans of Codex 0.180.0, which have no arguments |
-| `otel_crew.jsonl` | a crew of CrewAI as OpenInference writes it, at the top of its trace, below another span, and without its first span |
-| `otel_gemini_cli.jsonl` | spans of Gemini CLI 0.74.1, with calls at the same time |
-| `otel_langgraph.jsonl` | a graph of LangGraph as OpenInference writes it, in the same three places, with a tool that starts another graph |
-| `otel_mcp.jsonl` | calls over MCP as CrewAI 1.15.56 and OpenLLMetry 0.64.2 write them, each with and without the span of the server |
-| `otel_openai_agents.json` | spans of the OpenAI Agents SDK as OpenInference writes them, with a handoff and an agent as a tool |
-| `otel_openhands.jsonl` | spans of the OpenHands SDK 1.73.1, sent through Laminar, with a subagent that has a trace of its own |
-| `otel_openinference.json` | spans of OpenInference, with hidden arguments |
-| `otel_openllmetry.json` | spans of OpenLLMetry 0.64.2 |
-| `otel_pipelines.jsonl` | agents around other agents: a crew of CrewAI as OpenLLMetry 0.64.2 writes it, and a pipeline of Google ADK 2.17.1 |
-| `otel_pydantic_ai.jsonl` | spans of Pydantic AI 2.85.0, with a call that never ran |
-| `otel_several.jsonl` | one run each of AI SDK 7.1.23, LangSmith 0.14.9, Strands Agents 1.71.0, Google ADK 2.17.1, CrewAI 1.15.56 and Copilot Chat |
