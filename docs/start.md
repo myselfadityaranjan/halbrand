@@ -15,21 +15,39 @@ These words are on every page:
 
 ## 1. Install Halbrand
 
-You need [Rust](https://rustup.rs) 1.89 or newer and Python 3.11 or newer. Run `python3 --version` first. On many Macs it says 3.9, which is too old. Then install [a newer Python](https://www.python.org/downloads/) and use its name in the third line, such as `python3.13`.
+=== "Prebuilt wheel (v0.4.0)"
 
-The build can take ten minutes, so start it now and read on:
+    Download the prebuilt Python wheel for your platform (Linux `x86_64` / `aarch64`, macOS `universal2`, or Windows `amd64`) from [GitHub Releases (`v0.4.0`)](https://github.com/myselfadityaranjan/halbrand/releases/tag/v0.4.0) and install with `pip`:
 
-<!-- not run: it needs the network -->
-```sh
-git clone https://github.com/myselfadityaranjan/halbrand.git
-cd halbrand
-python3 -m venv .venv && source .venv/bin/activate
-pip install .
-```
+    ```sh
+    pip install halbrand-0.4.0-*.whl
+    ```
 
-- If you made `.venv` with an old Python, make it again: `python3.13 -m venv --clear .venv`. Then go on with `source .venv/bin/activate`.
-- If you open a new terminal later, go to the folder `halbrand` and run `source .venv/bin/activate` again. Otherwise the terminal does not find the command `halbrand`.
-- On Windows, `.venv\Scripts\activate` replaces `source .venv/bin/activate`.
+    Core `halbrand` has zero runtime dependencies. For optional Python ML plug-ins (`halbrand.plugins`), also install `numpy`, `scikit-learn`, and `scipy` (or `pip install ".[ml]"` from source).
+
+=== "Build from source"
+
+    Requires [Rust](https://rustup.rs) 1.89 or newer and [Python](https://www.python.org/downloads/) 3.11 or newer. Check `python3 --version` first; if it reports less than 3.11, use a newer binary such as `python3.13`.
+
+    ```sh
+    git clone https://github.com/myselfadityaranjan/halbrand.git
+    cd halbrand
+    python3 -m venv .venv && source .venv/bin/activate
+    pip install .
+    ```
+
+    - If you created `.venv` with an older Python, recreate it with `python3.13 -m venv --clear .venv`.
+    - In a new terminal, reactivate with `source .venv/bin/activate` (or `.venv\Scripts\activate` on Windows).
+
+=== "Rust CLI only"
+
+    If you want only the standalone `halbrand` binary without Python:
+
+    ```sh
+    git clone https://github.com/myselfadityaranjan/halbrand.git
+    cd halbrand
+    cargo install --locked --path crates/halbrand
+    ```
 
 ## 2. Look at a finished answer
 
