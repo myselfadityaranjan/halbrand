@@ -23,8 +23,8 @@ pub use groups::verify_disjoint_splits;
 pub use links::{check_fit, FitProblems};
 pub use outsiders::{AgentRoles, AGENT_RESERVED, AGENT_UNKNOWN};
 pub use plan::{
-    check_splits, check_tables, plan, LeftOut, Outsiders, Part, Plan, PlanReport, SplitOrigin,
-    Step, Warning, WarningCode,
+    check_splits, check_splits_until, check_tables, plan, plan_until, LeftOut, Outsiders, Part,
+    Plan, PlanReport, SplitOrigin, Step, Warning, WarningCode,
 };
 pub use planner::{
     analyze_coverage, CollectionPlan, CoverageStatus, MissingSlot, ObservedSlot,

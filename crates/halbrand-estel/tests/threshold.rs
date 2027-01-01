@@ -1,8 +1,10 @@
 //! The threshold comparison against every rule and every threshold there is.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
 
 use halbrand_estel::{profile_threshold_gap, Limits, ProfileGapReport};
+use halbrand_math::assert_no_square;
 use proptest::prelude::*;
 
 fn gap(
@@ -68,6 +70,41 @@ fn a_study_with_many_people_is_solved() {
     let expected =
         [(0, -1, 0), (2, 1, 0), (51, 50, 0), (101, 100, 0)].map(|(b, t, p)| (Some(b), t, Some(p)));
     assert_eq!(rows, expected);
+}
+
+#[test]
+fn every_target_is_solved_if_the_best_rule_is_not_a_threshold() {
+    // Fewer strangers sit at each higher distance, so the best rule takes the people from the top.
+    let genuine: Vec<Vec<i64>> = (0..60).map(|i| vec![i, i + 1]).collect();
+    let nonmates: Vec<i64> = (0..=60).flat_map(|d| (d..=60).map(move |_| d)).collect();
+    let targets: Vec<usize> = (0..=60).rev().collect();
+    let report = gap(&genuine, &nonmates, &targets, Limits::default()).unwrap();
+    for row in report.comparison {
+        let distances = if row.target == 0 { 0 } else { row.target + 1 };
+        let best = distances * (distances + 1) / 2;
+        let threshold = distances * (123 - distances) / 2;
+        assert_eq!(row.best_lookup, Some(best));
+        assert_eq!(row.threshold_false_matches, threshold);
+    }
+}
+
+/// Nothing but the clock shows how much is still done for each target after the caller stopped.
+#[test]
+fn a_stopped_comparison_does_not_look_at_everything_for_each_target() {
+    let stop = AtomicBool::new(true);
+    let stopped = Limits {
+        cancel: Some(&stop),
+        ..Limits::default()
+    };
+    let [few, many] = [250, 4_000].map(|count| {
+        let genuine: Vec<Vec<i64>> = (0..count).map(|i| vec![i, i + 1]).collect();
+        let targets: Vec<usize> = (1..=genuine.len()).collect();
+        (genuine, Vec::from_iter(0..=count), targets)
+    });
+    assert_no_square("stopping", &few, &many, |(genuine, nonmates, targets)| {
+        let rows = gap(genuine, nonmates, targets, stopped).unwrap().comparison;
+        assert!(rows.iter().all(|row| row.best_lookup.is_none()));
+    });
 }
 
 #[test]

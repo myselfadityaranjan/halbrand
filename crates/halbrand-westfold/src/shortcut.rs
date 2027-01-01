@@ -4,6 +4,7 @@
 //! the agent does.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use halbrand_math::largest;
 use halbrand_math::logistic::{Flags, Model, Problem};
@@ -82,10 +83,11 @@ fn columns<'a>(runs: &[(&Trial<'a>, &str)]) -> BTreeMap<&'a str, Column<'a>> {
     columns
 }
 
-/// Asks how well the context records of labelled runs name the agent.
-pub fn setup_shortcut(runs: &[&Trial]) -> SetupShortcut {
+/// Asks how well the context records of labelled runs name the agent. The answer means nothing if
+/// `stop` was ever set.
+pub fn setup_shortcut(runs: &[&Trial], stop: &AtomicBool) -> SetupShortcut {
     let labelled: Vec<(&Trial, &str)> = runs.iter().filter_map(|t| Some((*t, t.agent?))).collect();
-    let Some(table) = Table::of(&labelled) else {
+    let Some(table) = Table::of(&labelled, stop) else {
         return SetupShortcut::default();
     };
     let columns = columns(&labelled);
@@ -110,7 +112,7 @@ pub fn setup_shortcut(runs: &[&Trial]) -> SetupShortcut {
     let tests = varying.iter().filter(|(_, c)| swaps.matter_to(c)).count();
     // One of many fields goes with the agents by luck, so they share the 5%.
     let limit = SIGNIFICANT / tests.max(1) as f64;
-    let looked_at = varying.iter();
+    let looked_at = varying.iter().take_while(|_| !table.is_stopped());
     let fields: Vec<Field> = looked_at
         .filter_map(|(name, values)| table.look_at(name, values, &swaps, limit))
         .collect();
@@ -161,11 +163,12 @@ struct Table<'a> {
     by_chance: Vec<bool>,
     /// The class of each run.
     agents: Vec<usize>,
+    stop: &'a AtomicBool,
 }
 
 impl<'a> Table<'a> {
     /// `None` without a run.
-    fn of(runs: &'a [(&Trial, &str)]) -> Option<Self> {
+    fn of(runs: &'a [(&Trial, &str)], stop: &'a AtomicBool) -> Option<Self> {
         let names: BTreeSet<&str> = runs.iter().map(|(_, agent)| *agent).collect();
         let class: BTreeMap<&str, usize> = names.into_iter().zip(0..).collect();
         let agents: Vec<usize> = runs.iter().map(|(_, agent)| class[agent]).collect();
@@ -181,7 +184,12 @@ impl<'a> Table<'a> {
             common,
             by_chance: agents.iter().map(|agent| *agent == common).collect(),
             agents,
+            stop,
         })
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
     }
 
     /// Asks whether a field gives the agent away on its own, and luck makes it do so less often
@@ -236,7 +244,7 @@ impl<'a> Table<'a> {
         };
         let mut found = Vec::new();
         for (i, first) in fields.iter().enumerate() {
-            let pairs = fields[i + 1..].iter();
+            let pairs = fields[i + 1..].iter().take_while(|_| !self.is_stopped());
             found.extend(pairs.filter_map(|second| telling(first, second)));
         }
         found.sort_by(|a, b| b.accuracy.total_cmp(&a.accuracy));
@@ -268,7 +276,8 @@ impl<'a> Table<'a> {
                 seen.insert(self.agents[i]);
             }
             let classes = Vec::from_iter(seen);
-            let model = (classes.len() > 1).then(|| fit(&learned, index.len(), &classes));
+            let model =
+                (classes.len() > 1).then(|| fit(&learned, index.len(), &classes, self.stop));
             let only = classes.first().copied().unwrap_or(self.common);
             let mut named: BTreeMap<&[usize], usize> = BTreeMap::new();
             let judged = rows.iter().enumerate();
@@ -327,7 +336,12 @@ impl<'a> Table<'a> {
 }
 
 /// Learns the agents from what is on in each kind of row, and how often each class had it.
-fn fit(learned: &BTreeMap<&[usize], Vec<f64>>, columns: usize, classes: &[usize]) -> Model {
+fn fit(
+    learned: &BTreeMap<&[usize], Vec<f64>>,
+    columns: usize,
+    classes: &[usize],
+    stop: &AtomicBool,
+) -> Model {
     let rows = Flags {
         columns,
         on: learned.keys().copied().collect(),
@@ -341,7 +355,7 @@ fn fit(learned: &BTreeMap<&[usize], Vec<f64>>, columns: usize, classes: &[usize]
         seen: &seen,
         classes: classes.len(),
         intercepts: true,
-        stop: None,
+        stop: Some(stop),
     };
     problem.solve().unwrap_or_else(|last| last.closest)
 }

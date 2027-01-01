@@ -275,7 +275,7 @@ fn run(agent: &'static str, task: usize, solved: bool) -> Run {
     Run {
         agent,
         task,
-        actions: if task % 2 == 0 {
+        actions: if task.is_multiple_of(2) {
             &["read", "edit", "test"]
         } else {
             &["read", "read", "edit"]

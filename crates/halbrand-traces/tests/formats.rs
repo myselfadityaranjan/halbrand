@@ -1,5 +1,6 @@
 //! What each trace format says the agent did. The files in `fixtures` are made up.
 
+use halbrand_math::assert_no_square;
 use halbrand_traces::{read_traces, Actions, Origin, Outcome, ToolMap, Trace, TraceError};
 use proptest::prelude::*;
 use serde_json::{json, Value};
@@ -325,64 +326,65 @@ fn mini_swe_agent_finds_commands_with_the_recorded_pattern() {
 
 #[test]
 fn a_reply_that_quotes_many_commands_is_read_quickly() {
-    let started = std::time::Instant::now();
-    let long = "```bash ".repeat(200_000) + "\n```";
-    let trace = mini(
-        "Submitted",
-        &[json!({"role": "assistant", "content": long})],
-    );
-    assert_eq!(actions_in(&trace), Err(TraceError::NoActions));
-    assert!(started.elapsed().as_secs() < 5);
+    let reply = |content: String| json!({"role": "assistant", "content": content});
+    let [few, many] = [12_500, 200_000].map(|n| {
+        let long = "```bash ".repeat(n) + "\n```";
+        mini("Submitted", &[reply(long)])
+    });
+    assert_no_square("looking for commands", &few, &many, |trace| {
+        assert_eq!(actions_in(trace), Err(TraceError::NoActions));
+    });
     // With some patterns, each search goes through all that is left.
-    let replies = ["A".repeat(400_000), "ls ".into()]
-        .map(|text| json!({"role": "assistant", "content": text}));
-    let actions = actions_in(&unfinished(&replies, ".*[^A-Z]|[A-Z]")).unwrap();
-    assert_eq!(steps(&actions), [(1, "read")]);
-    // Only so many commands are looked for as show that the harness refused the reply.
-    assert_eq!(actions.requests, 3);
+    let [few, many] = [25_000, 400_000].map(|n| {
+        let replies = ["A".repeat(n), "ls ".into()].map(reply);
+        unfinished(&replies, ".*[^A-Z]|[A-Z]")
+    });
+    assert_no_square("looking with a slow pattern", &few, &many, |trace| {
+        let actions = actions_in(trace).unwrap();
+        assert_eq!(steps(&actions), [(1, "read")]);
+        // Only so many commands are looked for as show that the harness refused the reply.
+        assert_eq!(actions.requests, 3);
+    });
     // With the usual pattern, all of them are counted.
-    let replies = [
-        "```bash\nls\n```\n".repeat(20_000),
-        "```bash\nls\n```".into(),
-    ]
-    .map(|text| json!({"role": "assistant", "content": text}));
-    let actions = actions_in(&mini("LimitsExceeded", &replies)).unwrap();
-    assert_eq!(actions.requests, 20_001);
-    assert!(started.elapsed().as_secs() < 5);
+    let [few, many] = [1_250, 20_000].map(|n| {
+        let replies = ["```bash\nls\n```\n".repeat(n), "```bash\nls\n```".into()].map(reply);
+        (n, mini("LimitsExceeded", &replies))
+    });
+    assert_no_square("counting the commands", &few, &many, |(n, trace)| {
+        assert_eq!(actions_in(trace).unwrap().requests, n + 1);
+    });
 }
 
-/// Time must grow with the length of a log and not with its square.
 #[test]
 fn long_logs_are_read_quickly() {
-    let quickly = |lines: &[Value]| {
-        let lines: Vec<String> = lines.iter().map(Value::to_string).collect();
-        let text = lines.join("\n");
-        let started = std::time::Instant::now();
-        let traces = read(&text).unwrap();
-        let took = started.elapsed();
-        assert!(took.as_secs() < 10, "{took:?}");
-        traces
-    };
-    let n = 15_000;
+    let log = |lines: Vec<Value>| lines.iter().map(|line| format!("{line}\n")).collect();
     let trajectory = json!({"agent": {"name": "claude-code"}});
     let step = json!({"source": "agent", "actions": [{"name": "Read"}]});
-    let mut rows = vec![json!({"type": "meta", "meta": {"schema_version": "ATIF-v2.0"}})];
-    for id in (0..n).map(|i| i.to_string()) {
-        rows.push(json!({"type": "trajectory", "trajectory_id": id, "trajectory": trajectory}));
-        rows.push(json!({"type": "step", "trajectory_id": id, "step": step}));
-    }
-    let runs = quickly(&rows);
-    let calls = runs
-        .iter()
-        .map(|run| run.actions.as_ref().unwrap().tools.len());
-    assert_eq!((runs.len(), calls.sum()), (n, n));
+    let [few, many]: [(usize, String); 2] = [1_000, 16_000].map(|n| {
+        let mut rows = vec![json!({"type": "meta", "meta": {"schema_version": "ATIF-v2.0"}})];
+        for id in (0..n).map(|i| i.to_string()) {
+            rows.push(json!({"type": "trajectory", "trajectory_id": id, "trajectory": trajectory}));
+            rows.push(json!({"type": "step", "trajectory_id": id, "step": step}));
+        }
+        (n, log(rows))
+    });
+    assert_no_square("finding the steps of each run", &few, &many, |(n, text)| {
+        let runs = read(text).unwrap();
+        let calls = runs
+            .iter()
+            .map(|run| run.actions.as_ref().unwrap().tools.len());
+        assert_eq!((runs.len(), calls.sum()), (*n, *n));
+    });
 
     let reply = |i: usize| {
         let message = json!({"id": i.to_string(), "content": "private"});
         json!({"type": "assistant", "sessionId": "1", "message": message})
     };
-    let session = quickly(&(0..4 * n).map(reply).collect::<Vec<_>>()).remove(0);
-    assert_eq!(session.actions.unwrap().requests, 4 * n);
+    let [few, many]: [(usize, String); 2] =
+        [4_000, 64_000].map(|n| (n, log((0..n).map(reply).collect())));
+    assert_no_square("counting the replies", &few, &many, |(n, text)| {
+        assert_eq!(only(text).actions.unwrap().requests, *n);
+    });
 }
 
 #[test]

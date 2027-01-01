@@ -418,36 +418,6 @@ fn a_program_can_hear_that_a_step_has_to_wait() {
 }
 
 #[test]
-fn a_check_that_is_stopped_halfway_leaves_no_trace() {
-    let folder = tempdir().unwrap();
-    let root = folder.path().join("s.hb");
-    let study = study(&root, STUDY, &easy(200));
-    let before = files(&root);
-    let mut stopped = 0;
-    for attempt in 0..20 {
-        let study = Study::open(study.bundle().root());
-        let signal = study.stop_signal();
-        let timer = thread::spawn(move || {
-            thread::sleep(Duration::from_micros(500 * attempt * attempt));
-            signal.stop();
-        });
-        match study.check() {
-            Err(Error::Stopped) => {
-                stopped += 1;
-                assert_eq!(files(&root), before);
-            }
-            Err(other) => panic!("{other}"),
-            Ok(_) => {
-                assert!(study.bundle().has_report("check.json").unwrap());
-                break;
-            }
-        }
-        timer.join().unwrap();
-    }
-    assert!(stopped > 0);
-}
-
-#[test]
 fn a_report_that_is_stopped_halfway_does_not_leave_out_the_test() {
     let folder = tempdir().unwrap();
     let study = study(&folder.path().join("s.hb"), STUDY, &easy(200));
@@ -479,7 +449,8 @@ fn a_report_that_is_stopped_halfway_does_not_leave_out_the_test() {
 fn a_training_can_be_stopped_long_before_it_is_done() {
     let folder = tempdir().unwrap();
     let root = folder.path().join("s.hb");
-    // A model of 26 agents for each pair of 52 actions takes minutes to train.
+    // To train a model of 26 agents for each pair of 52 actions takes about twenty times as long as
+    // all the rest.
     const NAMES: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let names: Vec<&str> = NAMES.split_terminator("").skip(1).collect();
     let quoted = |names: &[&str]| format!("[\"{}\"]", names.join("\", \""));
@@ -520,9 +491,50 @@ fn a_training_can_be_stopped_long_before_it_is_done() {
         let clock = Instant::now();
         let error = training.join().unwrap().unwrap_err();
         assert!(matches!(error, Error::Stopped), "{error}");
-        assert!(clock.elapsed() < Duration::from_secs(5));
+        assert!(clock.elapsed() < 8 * before);
     });
     assert_eq!(files(&root.join("model")), models);
+}
+
+#[test]
+fn every_step_that_plans_can_be_stopped_while_it_does() {
+    let folder = tempdir().unwrap();
+    let root = folder.path().join("s.hb");
+    let runs = easy(120);
+    let study = study(&root, STUDY, &runs);
+    let mut contexts: Vec<_> = runs.iter().map(context).collect();
+    for (i, context) in contexts.iter_mut().enumerate() {
+        // A plan looks at every pair of these, which takes longer than all the rest.
+        let factors = (2..52).map(|n| (format!("field {n}"), Some(Factor::Flag(i / n % 2 == 0))));
+        context.factors.extend(factors);
+    }
+    study.bundle().write_context(&contexts).unwrap();
+    study.fit(&TREE).unwrap();
+    type Step = fn(&Study) -> Result<(), Error>;
+    let steps: [(&str, Step); 4] = [
+        ("plan", |s| s.plan().map(drop)),
+        ("audit", |s| s.audit(&AuditOptions::default()).map(drop)),
+        ("fit", |s| s.fit(&TREE).map(drop)),
+        ("test", |s| s.test(&TestOptions::default()).map(drop)),
+    ];
+    for (name, step) in steps {
+        let ends_soon = |_| {
+            let clock = Instant::now();
+            step(&study).unwrap();
+            let whole = clock.elapsed();
+            let next = Study::open(&root);
+            thread::scope(|scope| {
+                let running = scope.spawn(|| step(&next));
+                thread::sleep(whole / 3);
+                next.stop_signal().stop();
+                let clock = Instant::now();
+                let is_stopped = matches!(running.join().unwrap(), Err(Error::Stopped));
+                is_stopped && clock.elapsed() < whole / 8
+            })
+        };
+        // Another program can slow down one of the two, so one good try is enough.
+        assert!((0..5).any(ends_soon), "{name}");
+    }
 }
 
 #[test]
@@ -531,7 +543,9 @@ fn a_test_that_is_stopped_changes_nothing() {
     let root = folder.path().join("s.hb");
     let study = study(&root, STUDY, &easy(200));
     study.fit(&TREE).unwrap();
+    let clock = Instant::now();
     study.test(&TestOptions::default()).unwrap();
+    let whole = clock.elapsed();
     let state = |study: &Study| {
         let openings = study.bundle().manifest().unwrap().test_set_openings.len();
         let report = study.bundle().read_report("evaluation.json").unwrap();
@@ -539,12 +553,12 @@ fn a_test_that_is_stopped_changes_nothing() {
     };
 
     let mut stopped = 0;
-    for wait in 0..40 {
+    for part in 0..40 {
         let before = state(&study);
         let next = Study::open(&root);
         let signal = next.stop_signal();
         let watcher = thread::spawn(move || {
-            thread::sleep(Duration::from_micros(500 * wait));
+            thread::sleep(whole * part / 40);
             signal.stop();
         });
         match next.test(&TestOptions::default()) {
@@ -561,23 +575,24 @@ fn a_test_that_is_stopped_changes_nothing() {
 }
 
 #[test]
-fn a_check_says_how_far_it_is_and_can_be_stopped_there() {
+fn a_check_says_how_far_it_is_and_leaves_no_trace_if_it_is_stopped_there() {
     let folder = tempdir().unwrap();
     let root = folder.path().join("s.hb");
     let study = study(&root, STUDY, &easy(40));
     let before = files(&root);
-    let stopped = Study::open(&root);
-    let signal = stopped.stop_signal();
-    let halfway = |percent| {
-        if percent >= 50 {
-            signal.stop();
-        }
-    };
-    let error = stopped
-        .check_some(&Selection::default(), &halfway)
-        .unwrap_err();
-    assert!(matches!(error, Error::Stopped), "{error}");
-    assert_eq!(files(&root), before);
+    // At 100, only its report is not stored yet.
+    for stop_at in [1, 50, 99, 100] {
+        let stopped = Study::open(&root);
+        let signal = stopped.stop_signal();
+        let stop = |percent| {
+            if percent >= stop_at {
+                signal.stop();
+            }
+        };
+        let error = stopped.check_some(&Selection::default(), &stop);
+        assert!(matches!(error, Err(Error::Stopped)), "{stop_at}: {error:?}");
+        assert_eq!(files(&root), before, "{stop_at}");
+    }
 
     let last = AtomicU8::new(0);
     let heard = |percent| assert!(last.swap(percent, Ordering::Relaxed) < percent);

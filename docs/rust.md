@@ -314,8 +314,8 @@ use halbrand_check::{CheckError, Effort, Run};
 /// These runs are made up. Read your own here.
 fn run(version: &str, task: usize) -> Run {
     let solved = match version {
-        "prompt-v1" => task % 10 != 0,
-        _ => task % 4 != 0,
+        "prompt-v1" => !task.is_multiple_of(10),
+        _ => !task.is_multiple_of(4),
     };
     let tests = match version {
         "prompt-v1" => 2 + task % 3,

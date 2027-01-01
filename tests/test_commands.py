@@ -86,8 +86,17 @@ def test_a_command_prints_after_what_was_printed_before() -> None:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has other signals")
-@pytest.mark.parametrize("which", [signal.SIGINT, signal.SIGTERM])
-def test_a_second_signal_ends_the_command_at_once(which: signal.Signals, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (signal.SIGINT, signal.SIGINT),
+        (signal.SIGTERM, signal.SIGTERM),
+        (signal.SIGINT, signal.SIGTERM),
+    ],
+)
+def test_a_second_signal_ends_the_command_at_once(
+    first: signal.Signals, second: signal.Signals, tmp_path: Path
+) -> None:
     (tmp_path / "traces").mkdir()
     os.mkfifo(tmp_path / "tools.toml")
     command = [installed(), "check", "traces", "--tools", "tools.toml"]
@@ -104,11 +113,18 @@ def test_a_second_signal_ends_the_command_at_once(which: signal.Signals, tmp_pat
         except OSError:
             time.sleep(0.01)
     with os.fdopen(pipe_end, "w"):
-        run.send_signal(which)
+        run.send_signal(first)
         time.sleep(0.3)
         assert run.poll() is None
-        run.send_signal(which)
-        assert run.communicate(timeout=20) == (b"", b"")
+        run.send_signal(second)
+        deadline = time.monotonic() + 60
+        while run.poll() is None:
+            assert time.monotonic() < deadline, "the second signal did not end it"
+            time.sleep(0.02)
+            # Two equal ones can arrive as one.
+            if first == second:
+                run.send_signal(second)
+        assert run.communicate() == (b"", b"")
     assert run.returncode == 130
 
 

@@ -3,14 +3,17 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Instant;
 
 use common::{add, add_task, crossed, parts, plan_and_store, record, study};
 use halbrand_anor::{LabelSource, TerminalStatus};
+use halbrand_math::assert_no_square;
 use halbrand_westfold::{
-    check_factor, check_splits, check_tables, plan, setup_shortcut, CoverageStatus, FactorStatus,
-    LeftOut, MissingSlot, PlanReport, SetupShortcut, SplitRole, Step, StudyTables, TrialSplitRow,
-    WarningCode, WestfoldError,
+    check_factor, check_splits, check_tables, plan, plan_until, setup_shortcut, CoverageStatus,
+    FactorStatus, LeftOut, MissingSlot, PlanReport, SetupShortcut, SplitRole, Step, StudyTables,
+    TrialSplitRow, WarningCode, WestfoldError,
 };
 use proptest::prelude::*;
 
@@ -746,7 +749,7 @@ fn mark(tables: &mut StudyTables, marked: impl Fn(usize) -> bool) {
 
 fn shortcut(tables: &StudyTables) -> SetupShortcut {
     let trials = tables.join().unwrap();
-    setup_shortcut(&trials.iter().collect::<Vec<_>>())
+    setup_shortcut(&trials.iter().collect::<Vec<_>>(), &AtomicBool::new(false))
 }
 
 fn shortcut_fields(tables: &StudyTables) -> Vec<String> {
@@ -1540,14 +1543,66 @@ fn the_shortcut_is_what_scikit_learn_measures() {
 
 #[test]
 fn a_start_time_for_every_trial_does_not_slow_planning_down() {
-    let mut tables = crossed(1500);
-    for (trial, context) in &mut tables.context {
-        context.insert("started".to_owned(), Some(trial.clone()));
+    let [few, many] = [200, 3200].map(|tasks| {
+        let mut tables = crossed(tasks);
+        for (trial, context) in &mut tables.context {
+            context.insert("started".to_owned(), Some(trial.clone()));
+        }
+        tables
+    });
+    // It takes far longer if every trial holds a row of zeros.
+    assert_no_square("planning", &few, &many, |tables| {
+        assert_eq!(report(tables).context_shortcut_accuracy, Some(0.5));
+    });
+}
+
+/// Stops a plan after a quarter of its time, and asks whether it then ends in less than another one.
+fn ends_soon(tables: &StudyTables) -> bool {
+    let clock = Instant::now();
+    plan(tables).unwrap();
+    let whole = clock.elapsed();
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let planning = scope.spawn(|| plan_until(tables, &stop));
+        thread::sleep(whole / 4);
+        stop.store(true, Ordering::Relaxed);
+        let clock = Instant::now();
+        let is_stopped = planning.join().unwrap() == Err(WestfoldError::Stopped);
+        is_stopped && clock.elapsed() < whole / 4
+    })
+}
+
+#[test]
+fn a_plan_can_be_stopped_long_before_it_is_done() {
+    let study = |fields: usize, tells: bool| {
+        let mut tables = crossed(500);
+        for field in 2..fields + 2 {
+            record(&mut tables, &format!("field {field}"), |agent, _, i| {
+                let names_it = tells && i % 5 == 0;
+                Some(if names_it {
+                    agent.into()
+                } else {
+                    (i / field % 3).to_string()
+                })
+            });
+        }
+        tables
+    };
+    // It takes many shuffles to judge a field that often names the agent.
+    for (longest, tables) in [("fields", study(10, true)), ("pairs", study(40, false))] {
+        // Another program can slow down one of the two plans, so one good try is enough.
+        assert!((0..5).any(|_| ends_soon(&tables)), "{longest}");
     }
-    let start = Instant::now();
-    assert_eq!(report(&tables).context_shortcut_accuracy, Some(0.5));
-    // It takes a fraction of a second, but minutes if every trial holds a row of zeros.
-    assert!(start.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn a_plan_that_is_stopped_learns_nothing_any_more() {
+    let mut tables = crossed(30);
+    record(&mut tables, "platform", |agent, _, _| Some(agent.into()));
+    let trials = tables.join().unwrap();
+    let trials = Vec::from_iter(&trials);
+    let accuracy = |stop| setup_shortcut(&trials, &AtomicBool::new(stop)).accuracy;
+    assert_eq!([false, true].map(accuracy), [Some(1.0), Some(0.5)]);
 }
 
 #[test]

@@ -121,7 +121,7 @@ fn run_with(input: &AuditInput, request: Request, work: u64) -> Result<AuditRepo
 }
 
 fn run(input: &AuditInput, request: Request) -> AuditReport {
-    run_with(input, request, 5_000_000_000).unwrap()
+    run_with(input, request, 100_000_000).unwrap()
 }
 
 fn one_view(known: &[Trial], outsiders: &[Trial]) -> AuditInput {
