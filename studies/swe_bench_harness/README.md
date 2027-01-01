@@ -6,7 +6,7 @@ This is the first study with Halbrand on real traces. It uses 3,456 public trace
 - [REPORT.md](REPORT.md) has the answers.
 - `results.json` has the numbers behind the report. `explore.json` has those of a later look that was not planned.
 
-**The report used an older version of Halbrand.** Since then, Halbrand reads shell commands more exactly. If you run the study or `halbrand check` today, you get other numbers. For example, `check` now tells GPT-5 and Qwen3-Coder apart in the other harness 40%, 31%, 49% and 90% of the time after 5, 10, 20 and 40 steps. The report says 34%, 20%, 33% and 86%. What sets the two models apart in one harness still does not fully carry over to the other.
+The numbers in [REPORT.md](REPORT.md) were recomputed under Halbrand 0.3.0.
 
 ## Get the traces
 

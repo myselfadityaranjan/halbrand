@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use crate::compare::changes;
 use crate::error::{HollinError, HollinResult};
 use crate::estimator::EstimatorName;
-use crate::gate::{GateRules, GateStatus};
+use crate::gate::GateRules;
 use crate::model::{FitTrials, GateReport, Model};
 use crate::scorecard::{LeftOutTrial, Scorecard, ScoredTrial, WithdrawnTrial};
 use crate::slices::{Conditions, Slices};

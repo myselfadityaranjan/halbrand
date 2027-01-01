@@ -6,9 +6,7 @@ use std::sync::atomic::AtomicBool;
 
 use common::{easy_study, trial, trials, A, B};
 use halbrand_anor::{AssessmentState, FeatureView, PhysicalUnit, TerminalStatus};
-use halbrand_hollin::{
-    EstimatorName, FitTrials, GateRules, GateStatus, HollinError, Model, ModelInput, Trial,
-};
+use halbrand_hollin::{EstimatorName, FitTrials, GateRules, HollinError, Model, ModelInput, Trial};
 use halbrand_westfold::SplitRole::{Calibration, Fit, Test};
 use proptest::prelude::*;
 use serde_json::{json, Value};

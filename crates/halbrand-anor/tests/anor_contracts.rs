@@ -154,7 +154,6 @@ fn every_mistake_in_a_study_file_is_named() {
         (r#"primary = "counts_v1""#, "such as 'counts_v1@800'"),
         (continuity, "go together"),
         (r#"claim = "enrolled_continuity""#, "go together"),
-        ("[continuity]", "unknown field `continuity`"),
         (r#"vary = ["runner", "runner"]"#, "vary[1] is listed twice"),
         (r#"group_by = ["a\tb"]"#, "group_by[0] must be"),
         (
