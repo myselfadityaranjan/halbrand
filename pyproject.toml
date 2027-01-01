@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "halbrand"
-version = "0.3.0"
+version = "0.4.0"
 description = "Find out whether a comparison between AI agents is about the agents or about the harness they ran in."
 readme = "README.md"
 license = { text = "Apache-2.0" }

@@ -26,7 +26,7 @@ YES. What sets these agents apart in one harness does not fully carry over to th
 
 ## Install and try it
 
-Download a prebuilt Python wheel from [GitHub Releases](https://github.com/myselfadityaranjan/halbrand/releases/tag/v0.3.0) (`pip install halbrand-0.3.0-*.whl`), or build from source with [Rust](https://rustup.rs) 1.89 or newer and Python 3.11 or newer. Run `python3 --version` first. If it says less than 3.11, as on many Macs, install [a newer Python](https://www.python.org/downloads/) and use its name in the third line, such as `python3.13`. The source build can take ten minutes.
+Download a prebuilt Python wheel from [GitHub Releases](https://github.com/myselfadityaranjan/halbrand/releases/tag/v0.4.0) (`pip install halbrand-0.4.0-*.whl`), or build from source with [Rust](https://rustup.rs) 1.89 or newer and Python 3.11 or newer. Run `python3 --version` first. If it says less than 3.11, as on many Macs, install [a newer Python](https://www.python.org/downloads/) and use its name in the third line, such as `python3.13`. The source build can take ten minutes.
 
 <!-- For the release, replace the block below by: pip install halbrand (or: cargo install halbrand) -->
 <!-- not run: it needs the network -->
@@ -106,7 +106,7 @@ More: [Python](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/pyt
 
 ## How far you can trust it
 
-Halbrand is alpha software ([known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md)). These error rates are for version 0.3.0:
+Halbrand is alpha software ([known issues](https://github.com/myselfadityaranjan/halbrand/blob/main/KNOWN_ISSUES.md)). These error rates are for version 0.4.0:
 
 - **`check` rarely says YES by mistake.** We made up agents for which the harness does not matter, and ran 80 to 200 studies of each kind and size. In the worst case, 7 of 200 said YES. This does not count studies in which runs fail because of their result. There, [a false YES about scores can be common](https://github.com/myselfadityaranjan/halbrand/blob/main/docs/method-check.md#with-failed-runs).
 - **`check` often says CAN'T TELL.** With 100 tasks and a harness that does not matter, 4 of 5 studies ended that way.

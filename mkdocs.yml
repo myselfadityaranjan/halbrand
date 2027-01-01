@@ -57,6 +57,7 @@ nav:
       - Files of a study: data-contract.md
       - Views: features.md
       - Browser recorder: browser.md
+      - Releasing: releasing.md
   - How it works:
       - Concepts: concepts.md
       - The harness check: method-check.md

@@ -334,6 +334,31 @@ def test_the_other_commands_print_what_the_page_lists(
         'views = ["order_v1"]\ncutoffs_steps = [5]\nprimary = "order_v1@5"\n',
         "utf-8",
     )
+    (tmp_path / "cohort.json").write_text(
+        json.dumps(
+            {
+                "features": ["h1", "h2", "dd1"],
+                "units": ["milliseconds"] * 3,
+                "population": [
+                    {"person": "p1", "rows": [[80, 95, 140], [82, 94, 142]]},
+                    {"person": "p2", "rows": [[110, 130, 210], [112, 128, 208]]},
+                ],
+                "enroll": [
+                    {"person": "u1", "rows": [[80, 95, 140]] * 3},
+                    {"person": "u2", "rows": [[110, 130, 210]] * 3},
+                ],
+                "calibration_probes": [
+                    {"reference_id": "u1", "is_genuine": True, "rows": [[80, 95, 140]] * 3},
+                    {"reference_id": "u1", "is_genuine": False, "rows": [[110, 130, 210]] * 3},
+                ],
+                "eval_probes": [
+                    {"reference_id": "u1", "is_genuine": True, "rows": [[80, 95, 140]] * 3},
+                    {"reference_id": "u1", "is_genuine": False, "rows": [[110, 130, 210]] * 3},
+                ],
+            }
+        ),
+        "utf-8",
+    )
     reader = Reader()
     for line in (
         "import traces --outsider quick --out study.hb",
@@ -348,6 +373,8 @@ def test_the_other_commands_print_what_the_page_lists(
         "compare study.hb companion.hb",
         "withdraw study.hb task-01/editor/careful --reason requested",
         "withdraw study.hb task-01/editor/careful --reason requested --delete",
+        "continuity cohort.json --action evaluate --shift-normalize",
+        "continuity cohort.json --action gap",
     ):
         report = printed(capfd, line)
         command = line.split()[0]
@@ -358,7 +385,7 @@ def test_the_other_commands_print_what_the_page_lists(
         name = PRINTED[command].__name__ if command in PRINTED else f"halbrand {command}"
         reader.fields(report, name, line)
     section = {name for name in TABLES if name.startswith("halbrand ")}
-    assert section == {"halbrand diff", "halbrand new", "halbrand withdraw"}
+    assert section == {"halbrand continuity", "halbrand diff", "halbrand new", "halbrand withdraw"}
     own = {(name, quoted(row[0])[0]) for name in section for row in TABLES[name]}
     assert {place for place in own if place[0] != "halbrand diff"} <= reader.seen
 
