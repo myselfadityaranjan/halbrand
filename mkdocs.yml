@@ -3,17 +3,26 @@ site_description: Find out whether a comparison between AI agents is about the a
 site_url: https://myselfadityaranjan.github.io/halbrand/
 repo_url: https://github.com/myselfadityaranjan/halbrand
 repo_name: myselfadityaranjan/halbrand
+copyright: Copyright &copy; 2026–2027 Aditya Ranjan · Licensed under Apache-2.0
 
 theme:
   name: material
+  icon:
+    logo: material/shield-check-outline
+    repo: fontawesome/brands/github
+  font:
+    text: Inter
+    code: JetBrains Mono
   palette:
-    - scheme: default
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
       primary: slate
       accent: indigo
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
-    - scheme: slate
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
       primary: slate
       accent: indigo
       toggle:
@@ -21,16 +30,48 @@ theme:
         name: Switch to light mode
   features:
     - navigation.instant
+    - navigation.instant.prefetch
+    - navigation.tabs
+    - navigation.tabs.sticky
     - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
     - content.code.copy
+    - content.tabs.link
+    - toc.follow
+
+extra_css:
+  - stylesheets/extra.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/myselfadityaranjan/halbrand
+      name: Halbrand on GitHub
+    - icon: material/tag-outline
+      link: https://github.com/myselfadityaranjan/halbrand/releases/tag/v0.4.0
+      name: Halbrand v0.4.0 Release
 
 markdown_extensions:
   - admonition
+  - attr_list
+  - md_in_html
+  - tables
   - pymdownx.details
-  - pymdownx.superfences
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
   - pymdownx.highlight:
       anchor_linenums: true
-  - tables
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
 
 validation:
   links:
@@ -38,34 +79,36 @@ validation:
 
 nav:
   - Home: index.md
-  - Get started: start.md
   - Guides:
-      - Is it the agent or the harness?: harness-check.md
-      - Is the new version worse?: compare-versions.md
-      - Import your traces: import.md
-      - Traces of OpenTelemetry: opentelemetry.md
-      - Check agents in CI: pipelines.md
-      - Recognise an agent: recognise.md
-      - Plan a study: plan.md
-      - Made-up studies to try: demos.md
+      - Get Started: start.md
+      - Harness Confounding: harness-check.md
+      - Version Regression: compare-versions.md
+      - Importing Traces: import.md
+      - OpenTelemetry Spans: opentelemetry.md
+      - CI Pipelines: pipelines.md
+      - Open-Set Attribution: recognise.md
+      - Study Planning: plan.md
+      - Interactive Demos: demos.md
   - Reference:
-      - Commands: commands.md
-      - Python: python.md
-      - Rust: rust.md
-      - Settings of a study: settings.md
-      - Reports as JSON: reports.md
-      - Files of a study: data-contract.md
-      - Views: features.md
-      - Browser recorder: browser.md
+      - CLI Commands: commands.md
+      - Python API: python.md
+      - Rust Crate: rust.md
+      - Study Settings: settings.md
+      - JSON Reports: reports.md
+      - Data Contract: data-contract.md
+      - Behavioral Views: features.md
+      - Browser Recorder: browser.md
       - Releasing: releasing.md
-  - How it works:
-      - Concepts: concepts.md
-      - The harness check: method-check.md
-      - The comparison of versions: method-diff.md
-      - The audit: feasibility.md
-      - Models and the sealed test: protocols.md
-      - Is it still the same person?: continuity.md
-      - How Halbrand is built: how-it-is-built.md
+  - Methods & Studies:
+      - Empirical Studies: studies.md
+      - Core Concepts: concepts.md
+      - Check Calibration: method-check.md
+      - Diff Calibration: method-diff.md
+      - Feasibility Audit: feasibility.md
+      - Models & Sealed Tests: protocols.md
+      - Human Continuity: continuity.md
+      - Architecture: how-it-is-built.md
       - Conformance: conformance.md
-      - Prior art: PRIOR_ART.md
-  - Responsible use: responsible-use.md
+      - Prior Art: PRIOR_ART.md
+  - Governance:
+      - Responsible Use: responsible-use.md
