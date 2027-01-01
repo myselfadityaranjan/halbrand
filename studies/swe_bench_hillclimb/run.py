@@ -216,19 +216,19 @@ def _make_plugin(model_key: str) -> Any:
 
 
 def _extract_views_for_ids(
-    traces: dict[tuple[str, str, str], list[tuple[int, str]]],
+    study: hb.Study,
     trial_ids: list[str],
     views: tuple[str, ...],
     cutoff: int,
 ) -> dict[str, tuple[Any, Any, list[bool]]]:
     import numpy as np
 
-    payload = []
-    for tid in trial_ids:
-        task, harness, model = tid.split("/")
-        acts = traces.get((task, model, harness), [])
-        obs = [ev for ev in to_observations(tid, acts) if ev["available_ms"] <= cutoff]
-        payload.append({"trial_id": tid, "observations": obs})
+    obs_by_trial: dict[str, list[dict[str, Any]]] = {tid: [] for tid in trial_ids}
+    for row in study.bundle.read_observations():
+        tid = row["trial_id"]
+        if tid in obs_by_trial:
+            obs_by_trial[tid].append(row)
+    payload = [{"trial_id": tid, "observations": obs_by_trial[tid]} for tid in trial_ids]
 
     tables = hb.extract_features(
         payload,
@@ -285,9 +285,9 @@ def _eval_pair_dev(
                         fit_rep = vstudy.train(estimator=rust_model, challenger=None)  # type: ignore[arg-type]
                         sel = fit_rep["selection"][rust_model]
                         gate = fit_rep["models"][rust_model]["gate"]
-                        sel_known = sel["known_correct"] + sel["known_wrong"] + sel["known_silent"]
-                        sel_named = sel["known_correct"] + sel["known_wrong"]
-                        out_total = sel["outsiders_named"] + sel["outsiders_silent"]
+                        sel_known = sel["known_trials"]
+                        sel_named = sel["correct"] + sel["wrong"]
+                        out_total = sel["outsider_trials"]
                         records.append(
                             {
                                 "pair": pair_name,
@@ -301,21 +301,21 @@ def _eval_pair_dev(
                                 ),
                                 "gate_status": gate["status"],
                                 "sel_known": sel_known,
-                                "sel_correct": sel["known_correct"],
-                                "sel_wrong": sel["known_wrong"],
+                                "sel_correct": sel["correct"],
+                                "sel_wrong": sel["wrong"],
                                 "sel_coverage": sel_named / sel_known if sel_known else 0.0,
-                                "sel_error": sel["known_wrong"] / sel_named if sel_named else 0.0,
+                                "sel_error": sel["wrong"] / sel_named if sel_named else 0.0,
                                 "out_dev_named": sel["outsiders_named"],
                                 "out_dev_total": out_total,
-                                "out_dev_rate": sel["outsiders_named"] / out_total
-                                if out_total
-                                else 0.0,
-                                "dev_worth": sel["known_correct"] - 2 * sel["known_wrong"],
+                                "out_dev_rate": (
+                                    sel["outsiders_named"] / out_total if out_total else 0.0
+                                ),
+                                "dev_worth": sel["correct"] - 2 * sel["wrong"],
                             }
                         )
 
             # 2) Python ML plug-ins across ALL view sets (single + multi-view) × 4 OOD gates!
-            per_view = _extract_views_for_ids(traces, dev_ids, all_views, cutoff)
+            per_view = _extract_views_for_ids(study, dev_ids, all_views, cutoff)
             for vs_name, vtuple in VIEW_SETS.items():
                 x_all = np.hstack([per_view[v][0] for v in vtuple])
                 m_all = np.hstack([per_view[v][1] for v in vtuple])
@@ -455,17 +455,24 @@ def _eval_pair_sealed(
             ev = study.evaluate(model_name=est)["models"][est]  # type: ignore[arg-type]
             known = ev["scorecard"]["known"]
             out = ev["scorecard"]["outsider"]
+            cov = float(known["coverage"])
+            err = float(known["selective_error"]) if known["selective_error"] is not None else 0.0
+            out_rate = (
+                float(out["naming_rate_eligible"])
+                if out["naming_rate_eligible"] is not None
+                else 0.0
+            )
             return {
                 "gate_status": ev["gate"]["status"],
-                "known_eligible": known["eligible"],
+                "known_eligible": known["issued"] + known["abstain"],
                 "known_correct": known["correct"],
                 "known_wrong": known["wrong"],
-                "coverage": known["coverage"],
-                "selective_error": known["selective_error"],
+                "coverage": cov,
+                "selective_error": err,
                 "outsider_eligible": out["eligible"],
                 "outsider_named": out["named_wrongly"],
-                "outsider_rate": out["naming_rate"],
-                "passed": _passes(known["coverage"], known["selective_error"], out["naming_rate"]),
+                "outsider_rate": out_rate,
+                "passed": _passes(cov, err, out_rate),
             }
         model_key = model_spec.split(":", 1)[1]
         plugin = _make_plugin(model_key)
@@ -514,7 +521,8 @@ def _eval_pair_sealed(
                 budget = math.floor(0.10 * (len(dev_ids) - len(known_dev)))
                 tolerance = math.floor(0.05 * len(known_dev))
                 audit = study.audit(target=target, budget=budget, max_known_errors=tolerance)
-                audit_answer = audit["cells"][0]["answer"] if audit["cells"] else "unknown"
+                rec = audit.get("recommendation") or {}
+                audit_answer = str(rec.get("status", "unknown"))
 
                 res = _run_config(
                     study, cutoff, vname, "rust:residual_logistic", "class_mahalanobis"
@@ -799,7 +807,11 @@ def run_sealed_stage(
             t["passed"] += 1
 
     audit_rows = [r for r in all_rows if r["track"] == "rust_residual_new_views"]
-    audit_yes = [r for r in audit_rows if r.get("audit_answer") == "test_on_fresh_data"]
+    audit_yes = [
+        r
+        for r in audit_rows
+        if r.get("audit_answer") in ("test_on_fresh_data", "recommended", "pass")
+    ]
     audit_no = [r for r in audit_rows if r.get("audit_answer") != "test_on_fresh_data"]
     rule3 = {
         "audit_recommended_total": len(audit_yes),
