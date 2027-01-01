@@ -560,6 +560,7 @@ dependencies = [
  "halbrand-estel",
  "halbrand-math",
  "halbrand-westfold",
+ "libm",
  "proptest",
  "serde",
  "serde_json",

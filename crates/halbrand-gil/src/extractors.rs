@@ -5,7 +5,7 @@ use halbrand_anor::{
     ViewDescriptor,
 };
 use halbrand_ithil::{ReplaySegment, ReplaySummary};
-use halbrand_math::median;
+use halbrand_math::{entropy, median};
 
 use crate::batch::FeatureRow;
 use crate::error::{GilError, GilResult};
@@ -33,6 +33,11 @@ impl Extractor {
     /// Checks the settings of a view.
     pub fn new(view: ViewKind, options: &ExtractOptions) -> GilResult<Self> {
         options.validate()?;
+        if view == ViewKind::NgramsV1 && options.vocabulary.len() > 16 {
+            return Err(GilError::InvalidConfig {
+                detail: "ngrams_v1 supports at most 16 vocabulary actions".to_string(),
+            });
+        }
         Ok(Self {
             view,
             options: options.clone(),
@@ -85,6 +90,9 @@ impl Extractor {
             ViewKind::PointerV1 => pointer(replay, options),
             ViewKind::ScrollV1 => scroll(replay, options, &self.descriptor.supported_input_modes),
             ViewKind::TypingV1 => typing(replay, options),
+            ViewKind::RhythmV1 => rhythm(replay, options),
+            ViewKind::NgramsV1 => ngrams(replay, options),
+            ViewKind::TrajectoryV1 => trajectory(replay, options),
         };
         Ok(found.into_row(replay))
     }
@@ -476,5 +484,197 @@ fn typing(replay: &ReplaySummary, options: &ExtractOptions) -> Found {
                 "valid_key_pairs_{n}_below_min_{minimum}"
             ))),
         },
+    }
+}
+
+fn rhythm(replay: &ReplaySummary, options: &ExtractOptions) -> Found {
+    let vocab = &options.vocabulary;
+    let visible = replay.visible_events();
+    let total = visible.len();
+    if total == 0 {
+        return Found {
+            columns: vec![None; vocab.len() * 3 + 5],
+            key: Err(insufficient("no_visible_events_at_cutoff")),
+        };
+    }
+
+    let mut kind_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for ev in &visible {
+        *kind_counts.entry(ev.event_kind.as_str()).or_insert(0) += 1;
+    }
+
+    let mut first_pos: BTreeMap<&str, f64> = BTreeMap::new();
+    let mut max_run: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut trans_counts: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let mut streak_count = 0usize;
+    let mut streak_total_len = 0usize;
+
+    for run in runs(replay) {
+        let seg_denom = run.events.len().saturating_sub(1).max(1) as f64;
+        let mut prev: Option<&str> = None;
+        let mut current_streak = 0usize;
+        for (idx, ev) in run.events.iter().enumerate() {
+            let kind = ev.event_kind.as_str();
+            let rel = idx as f64 / seg_denom;
+            first_pos
+                .entry(kind)
+                .and_modify(|best| *best = best.min(rel))
+                .or_insert(rel);
+            if let Some(earlier) = prev {
+                *trans_counts.entry((earlier, kind)).or_insert(0) += 1;
+                if earlier == kind {
+                    current_streak += 1;
+                } else {
+                    streak_count += 1;
+                    streak_total_len += current_streak;
+                    let entry = max_run.entry(earlier).or_insert(0);
+                    *entry = (*entry).max(current_streak);
+                    current_streak = 1;
+                }
+            } else {
+                current_streak = 1;
+            }
+            prev = Some(kind);
+        }
+        if let Some(last) = prev {
+            streak_count += 1;
+            streak_total_len += current_streak;
+            let entry = max_run.entry(last).or_insert(0);
+            *entry = (*entry).max(current_streak);
+        }
+    }
+
+    let action_ent = entropy(&kind_counts.values().copied().collect::<Vec<_>>());
+    let trans_ent = entropy(&trans_counts.values().copied().collect::<Vec<_>>());
+    let mean_rl = if streak_count > 0 {
+        streak_total_len as f64 / streak_count as f64
+    } else {
+        0.0
+    };
+
+    let mut cols = Vec::with_capacity(vocab.len() * 3 + 5);
+    for a in vocab {
+        let count = *kind_counts.get(a.as_str()).unwrap_or(&0);
+        let share = count as f64 / total as f64;
+        let mr = *max_run.get(a.as_str()).unwrap_or(&0) as f64;
+        let fp = *first_pos.get(a.as_str()).unwrap_or(&1.0);
+        cols.push(Some(share));
+        cols.push(Some(mr));
+        cols.push(Some(fp));
+    }
+    cols.push(Some(action_ent));
+    cols.push(Some(trans_ent));
+    cols.push(Some(mean_rl));
+    cols.push(Some(kind_counts.len() as f64));
+    cols.push(Some(total as f64));
+
+    let key = format!("rhythm|ent={action_ent:.4}|tent={trans_ent:.4}|mrl={mean_rl:.4}|n={total}");
+    Found {
+        columns: cols,
+        key: Ok(key),
+    }
+}
+
+fn ngrams(replay: &ReplaySummary, options: &ExtractOptions) -> Found {
+    let vocab = &options.vocabulary;
+    let mut triples: BTreeMap<(&str, &str, &str), usize> = BTreeMap::new();
+    let mut eligible = 0usize;
+
+    for run in runs(replay) {
+        for win in run.events.windows(3) {
+            let key = (
+                win[0].event_kind.as_str(),
+                win[1].event_kind.as_str(),
+                win[2].event_kind.as_str(),
+            );
+            *triples.entry(key).or_insert(0) += 1;
+            eligible += 1;
+        }
+    }
+
+    if eligible == 0 {
+        let mut cols = vec![None; vocab.len().pow(3)];
+        cols.push(Some(0.0));
+        return Found {
+            columns: cols,
+            key: Err(insufficient("no_valid_triples_in_segments")),
+        };
+    }
+
+    let mut cols = Vec::with_capacity(vocab.len().pow(3) + 1);
+    let mut key_parts = Vec::new();
+    for a in vocab {
+        for b in vocab {
+            for c in vocab {
+                let count = *triples
+                    .get(&(a.as_str(), b.as_str(), c.as_str()))
+                    .unwrap_or(&0);
+                cols.push(Some(count as f64));
+                if count > 0 {
+                    key_parts.push(format!("{a}>{b}>{c}={count}"));
+                }
+            }
+        }
+    }
+    cols.push(Some(eligible as f64));
+    let exact = format!("tri|n={eligible}|{}", key_parts.join(","));
+    Found {
+        columns: cols,
+        key: Ok(exact),
+    }
+}
+
+fn trajectory(replay: &ReplaySummary, options: &ExtractOptions) -> Found {
+    let vocab = &options.vocabulary;
+    let total = replay.visible_events().len();
+    if total == 0 {
+        return Found {
+            columns: vec![None; vocab.len() * 4 + 1],
+            key: Err(insufficient("no_visible_events_at_cutoff")),
+        };
+    }
+    if total < 4 {
+        let mut cols = vec![None; vocab.len() * 4];
+        cols.push(Some(total as f64));
+        return Found {
+            columns: cols,
+            key: Err(insufficient("fewer_than_four_events")),
+        };
+    }
+
+    let mut q_totals = [0usize; 4];
+    let mut q_counts: [BTreeMap<&str, usize>; 4] = Default::default();
+    for run in runs(replay) {
+        let seg_len = run.events.len();
+        if seg_len == 0 {
+            continue;
+        }
+        for (idx, ev) in run.events.iter().enumerate() {
+            let q = ((idx * 4) / seg_len).min(3);
+            q_totals[q] += 1;
+            *q_counts[q].entry(ev.event_kind.as_str()).or_insert(0) += 1;
+        }
+    }
+
+    let mut cols = Vec::with_capacity(vocab.len() * 4 + 1);
+    let mut key_parts = Vec::new();
+    for q in 0..4 {
+        let qn = q_totals[q];
+        for a in vocab {
+            let share = if qn > 0 {
+                *q_counts[q].get(a.as_str()).unwrap_or(&0) as f64 / qn as f64
+            } else {
+                0.0
+            };
+            cols.push(Some(share));
+            if share > 0.0 {
+                key_parts.push(format!("q{}{a}={share:.3}", q + 1));
+            }
+        }
+    }
+    cols.push(Some(total as f64));
+    Found {
+        columns: cols,
+        key: Ok(format!("traj|n={total}|{}", key_parts.join(","))),
     }
 }

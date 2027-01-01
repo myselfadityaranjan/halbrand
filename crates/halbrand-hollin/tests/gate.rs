@@ -327,3 +327,150 @@ fn a_closed_gate_never_names_and_an_open_one_does() {
         "gate_closed:no_calibration_trials"
     );
 }
+
+#[test]
+fn class_conditional_mahalanobis_rejects_outsider_between_known_classes() {
+    use halbrand_hollin::Reference;
+    use halbrand_math::Matrix;
+
+    // Class 0 tightly around (-4, 0); Class 1 tightly around (+4, 0).
+    let rows = vec![
+        [-4.1, 0.0],
+        [-3.9, 0.1],
+        [-4.0, -0.1],
+        [-4.0, 0.0],
+        [4.1, 0.0],
+        [3.9, -0.1],
+        [4.0, 0.1],
+        [4.0, 0.0],
+    ];
+    let labels = vec![0, 0, 0, 0, 1, 1, 1, 1];
+    let x = Matrix::from_rows(2, rows);
+    let reference = Reference::fit_classes(&x, &labels, 2);
+
+    // An outsider sitting directly at the global midpoint (0, 0) looks "close" under pooled distance
+    // (0.0) but far under class-conditional Mahalanobis distance!
+    let midpoint = [0.0, 0.0];
+    let in_class = [4.0, 0.0];
+    assert!(reference.pooled_distance(&midpoint) < 1e-9);
+    assert!(reference.class_distance(&midpoint) > 1.0);
+    assert!(reference.class_distance(&in_class) < 0.1);
+    assert!(reference.class_distance(&midpoint) > reference.class_distance(&in_class) * 10.0);
+}
+
+#[test]
+fn split_conformal_calibration_enforces_finite_sample_outsider_bound() {
+    let known: Vec<(Scored, Option<usize>)> = (0..20)
+        .map(|i| (scored(0.95 - 0.005 * i as f64, 0.5), Some(0)))
+        .collect();
+    let outsiders: Vec<Scored> = (0..20)
+        .map(|i| scored(0.55 + 0.015 * i as f64, 2.5))
+        .collect();
+    let rules = GateRules {
+        max_outsider_naming_rate: 0.10,
+        require_outsiders: true,
+    };
+    let (q_hat, (status, found)) = ScoreLimits::calibrate_conformal(&known, &outsiders, rules);
+    assert_eq!(status, GateStatus::Open);
+    let found = found.unwrap();
+    // At alpha=0.10 with n=20 outsiders, floor(0.10 * 21) - 1 = 1 outsider may fall below q_hat.
+    assert!(found.outsiders_named <= 1);
+    assert!(found.correct >= 15);
+    assert!(q_hat > 0.0);
+}
+
+#[test]
+fn adaptive_calibration_separates_high_confidence_knowns_above_ninety_percent() {
+    // Outsiders reach 0.92 confidence while known trials sit at 0.97+.
+    // Legacy grid stops at 0.90 so it cannot separate them; adaptive grid finds 0.95+.
+    let known: Vec<(Scored, Option<usize>)> =
+        (0..10).map(|_| (scored(0.97, 1.0), Some(0))).collect();
+    let outsiders: Vec<Scored> = (0..10).map(|_| scored(0.92, 1.0)).collect();
+    let rules = GateRules {
+        max_outsider_naming_rate: 0.10,
+        require_outsiders: true,
+    };
+    let (_, (legacy_status, _)) = ScoreLimits::calibrate(&known, &outsiders, rules);
+    assert_eq!(legacy_status, GateStatus::NoThresholdMetOutsiderLimit);
+
+    let (limits, (adaptive_status, found)) =
+        ScoreLimits::calibrate_adaptive(&known, &outsiders, rules);
+    assert_eq!(adaptive_status, GateStatus::Open);
+    assert!(limits.min_top_score > 0.92);
+    assert_eq!(found.unwrap().correct, 10);
+    assert_eq!(found.unwrap().outsiders_named, 0);
+}
+
+#[test]
+fn scored_margin_energy_and_nonconformity_behave_monotonically() {
+    let confident = Scored {
+        scores: vec![0.95, 0.05],
+        distance: 0.4,
+    };
+    let uncertain = Scored {
+        scores: vec![0.52, 0.48],
+        distance: 2.0,
+    };
+    assert!(confident.margin() > uncertain.margin());
+    assert!(confident.energy() < uncertain.energy());
+    assert!(confident.nonconformity() < uncertain.nonconformity());
+}
+
+#[test]
+fn residual_logistic_trains_serializes_and_neutralizes_runner_shift() {
+    use common::run;
+    use halbrand_hollin::Model;
+    use halbrand_westfold::SplitRole::{Fit, OutsiderTest, Selection, Test};
+
+    let mut study = Vec::new();
+    // Runner R1 shifts feature 0 by +10, Runner R2 shifts feature 0 by -10;
+    // Feature 1 cleanly separates Agent A (+2) from Agent B (-2) across both runners.
+    for (role, count) in [(Fit, 12), (Selection, 6), (Calibration, 6), (Test, 6)] {
+        for i in 0..count {
+            let is_r1 = i % 2 == 0;
+            let shift = if is_r1 { 10.0 } else { -10.0 };
+            let runner = if is_r1 { "r1" } else { "r2" };
+            let mut ta = common::trial(
+                &format!("{role:?}-a-{i}"),
+                role,
+                "A",
+                &[shift + 0.1 * i as f64, 2.0],
+            );
+            ta.record.context.insert("runner".into(), runner.into());
+            let mut tb = common::trial(
+                &format!("{role:?}-b-{i}"),
+                role,
+                "B",
+                &[shift - 0.1 * i as f64, -2.0],
+            );
+            tb.record.context.insert("runner".into(), runner.into());
+            study.push(ta);
+            study.push(tb);
+        }
+    }
+    // Outsiders sit at the midpoint (0, 0) between classes A and B!
+    for role in [OutsiderCalibration, OutsiderTest] {
+        for i in 0..6 {
+            let mut to = common::trial(
+                &format!("{role:?}-o-{i}"),
+                role,
+                "O",
+                &[0.0, 0.01 * i as f64],
+            );
+            to.record.context.insert("runner".into(), "r1".into());
+            study.push(to);
+        }
+    }
+
+    let (fit_report, eval) = run(&study, fit_request(&study, EstimatorName::ResidualLogistic))
+        .expect("residual_logistic fit and eval should succeed");
+    assert_eq!(fit_report.models.len(), 1);
+    let (_, models) = fit_models(fit_request(&study, EstimatorName::ResidualLogistic)).unwrap();
+    let model = Model::from_json(models[&EstimatorName::ResidualLogistic].to_json()).unwrap();
+    assert_eq!(model.name(), EstimatorName::ResidualLogistic);
+    let res = &eval.models[&EstimatorName::ResidualLogistic];
+    assert_eq!(res.gate.status, GateStatus::Open);
+    assert_eq!(res.scorecard.known.correct, 12);
+    assert_eq!(res.scorecard.known.wrong, 0);
+    assert_eq!(res.scorecard.outsider.named_wrongly, 0);
+}

@@ -220,6 +220,9 @@ fn reference(replay: &ReplaySummary, view: ViewKind, options: &ExtractOptions) -
         }
         ViewKind::PointerV1 => pointer(&runs, options),
         ViewKind::ScrollV1 => scroll(&runs, options),
+        ViewKind::RhythmV1 => rhythm(&runs, options),
+        ViewKind::NgramsV1 => ngrams(&runs, options),
+        ViewKind::TrajectoryV1 => trajectory(&runs, options),
     }
 }
 
@@ -387,6 +390,165 @@ fn scroll(runs: &[Run], options: &ExtractOptions) -> Expected {
     let share = f64::from(reversals) / f64::from(pairs);
     let key = format!("rev={share}|pairs={pairs}");
     (vec![Some(share), Some(f64::from(pairs))], Ok(key))
+}
+
+fn rhythm(runs: &[Run], options: &ExtractOptions) -> Expected {
+    use std::collections::BTreeMap;
+    let vocab = &options.vocabulary;
+    let all: Vec<&str> = runs
+        .iter()
+        .flatten()
+        .map(|e| e.event_kind.as_str())
+        .collect();
+    let total = all.len();
+    if total == 0 {
+        return (
+            vec![None; vocab.len() * 3 + 5],
+            Err(AssessmentState::Insufficient),
+        );
+    }
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for k in &all {
+        *counts.entry(k).or_insert(0) += 1;
+    }
+    let mut first: BTreeMap<&str, f64> = BTreeMap::new();
+    let mut max_run: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut trans: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let (mut streaks, mut streak_sum) = (0usize, 0usize);
+    for run in runs {
+        let denom = run.len().saturating_sub(1).max(1) as f64;
+        for (idx, ev) in run.iter().enumerate() {
+            let rel = idx as f64 / denom;
+            first
+                .entry(ev.event_kind.as_str())
+                .and_modify(|b| *b = b.min(rel))
+                .or_insert(rel);
+        }
+        let mut i = 0;
+        while i < run.len() {
+            let k = run[i].event_kind.as_str();
+            let mut j = i + 1;
+            while j < run.len() && run[j].event_kind == k {
+                j += 1;
+            }
+            let len = j - i;
+            let entry = max_run.entry(k).or_insert(0);
+            *entry = (*entry).max(len);
+            streaks += 1;
+            streak_sum += len;
+            i = j;
+        }
+        for win in run.windows(2) {
+            *trans
+                .entry((win[0].event_kind.as_str(), win[1].event_kind.as_str()))
+                .or_insert(0) += 1;
+        }
+    }
+    let ent = halbrand_math::entropy(&counts.values().copied().collect::<Vec<_>>());
+    let tent = halbrand_math::entropy(&trans.values().copied().collect::<Vec<_>>());
+    let mrl = streak_sum as f64 / streaks as f64;
+    let mut vals = Vec::new();
+    for a in vocab {
+        let c = *counts.get(a.as_str()).unwrap_or(&0);
+        vals.push(Some(c as f64 / total as f64));
+        vals.push(Some(*max_run.get(a.as_str()).unwrap_or(&0) as f64));
+        vals.push(Some(*first.get(a.as_str()).unwrap_or(&1.0)));
+    }
+    vals.extend([
+        Some(ent),
+        Some(tent),
+        Some(mrl),
+        Some(counts.len() as f64),
+        Some(total as f64),
+    ]);
+    let key = format!("rhythm|ent={ent:.4}|tent={tent:.4}|mrl={mrl:.4}|n={total}");
+    (vals, Ok(key))
+}
+
+fn ngrams(runs: &[Run], options: &ExtractOptions) -> Expected {
+    use std::collections::BTreeMap;
+    let vocab = &options.vocabulary;
+    let mut triples: BTreeMap<(&str, &str, &str), usize> = BTreeMap::new();
+    let mut eligible = 0usize;
+    for run in runs {
+        for win in run.windows(3) {
+            *triples
+                .entry((
+                    win[0].event_kind.as_str(),
+                    win[1].event_kind.as_str(),
+                    win[2].event_kind.as_str(),
+                ))
+                .or_insert(0) += 1;
+            eligible += 1;
+        }
+    }
+    if eligible == 0 {
+        let mut vals = vec![None; vocab.len().pow(3)];
+        vals.push(Some(0.0));
+        return (vals, Err(AssessmentState::Insufficient));
+    }
+    let mut vals = Vec::new();
+    let mut parts = Vec::new();
+    for a in vocab {
+        for b in vocab {
+            for c in vocab {
+                let n = *triples
+                    .get(&(a.as_str(), b.as_str(), c.as_str()))
+                    .unwrap_or(&0);
+                vals.push(Some(n as f64));
+                if n > 0 {
+                    parts.push(format!("{a}>{b}>{c}={n}"));
+                }
+            }
+        }
+    }
+    vals.push(Some(eligible as f64));
+    (vals, Ok(format!("tri|n={eligible}|{}", parts.join(","))))
+}
+
+fn trajectory(runs: &[Run], options: &ExtractOptions) -> Expected {
+    use std::collections::BTreeMap;
+    let vocab = &options.vocabulary;
+    let total: usize = runs.iter().map(Vec::len).sum();
+    if total == 0 {
+        return (
+            vec![None; vocab.len() * 4 + 1],
+            Err(AssessmentState::Insufficient),
+        );
+    }
+    if total < 4 {
+        let mut vals = vec![None; vocab.len() * 4];
+        vals.push(Some(total as f64));
+        return (vals, Err(AssessmentState::Insufficient));
+    }
+    let mut q_totals = [0usize; 4];
+    let mut q_counts: [BTreeMap<&str, usize>; 4] = Default::default();
+    for run in runs {
+        let n = run.len();
+        for (i, ev) in run.iter().enumerate() {
+            let q = ((i * 4) / n).min(3);
+            q_totals[q] += 1;
+            *q_counts[q].entry(ev.event_kind.as_str()).or_insert(0) += 1;
+        }
+    }
+    let mut vals = Vec::new();
+    let mut parts = Vec::new();
+    for q in 0..4 {
+        let qn = q_totals[q];
+        for a in vocab {
+            let share = if qn > 0 {
+                *q_counts[q].get(a.as_str()).unwrap_or(&0) as f64 / qn as f64
+            } else {
+                0.0
+            };
+            vals.push(Some(share));
+            if share > 0.0 {
+                parts.push(format!("q{}{a}={share:.3}", q + 1));
+            }
+        }
+    }
+    vals.push(Some(total as f64));
+    (vals, Ok(format!("traj|n={total}|{}", parts.join(","))))
 }
 
 fn check(found: &FeatureView, expected: &Expected) -> Result<(), TestCaseError> {

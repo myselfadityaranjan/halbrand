@@ -4,10 +4,18 @@ use halbrand_math::{deviation, largest, mean, quantile, Matrix};
 use serde::{Deserialize, Serialize};
 
 const TOP_SCORES: [f64; 9] = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
+const ADAPTIVE_TOP_SCORES: [f64; 13] = [
+    0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.925, 0.95, 0.975, 0.99,
+];
+const ADAPTIVE_MARGIN_GAPS: [f64; 4] = [0.05, 0.10, 0.20, 0.35];
 const DISTANCE_SHARES: [f64; 4] = [0.90, 0.95, 0.99, 1.0];
+const ADAPTIVE_DISTANCE_SHARES: [f64; 10] =
+    [0.50, 0.65, 0.75, 0.80, 0.85, 0.90, 0.95, 0.98, 0.99, 1.0];
 const USUAL_DISTANCE: f64 = 4.5;
 /// A column of fit trials that varies less than this is not used to scale distances.
 const SMALLEST_SPREAD: f64 = 1e-6;
+/// Shrinkage weight on the per-class variance relative to the pooled variance (Ledoit-Wolf style).
+const CLASS_VARIANCE_WEIGHT: f64 = 0.75;
 
 /// Whether a model may name agents at all, and if not, why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,14 +153,27 @@ fn missing_evidence(
     }
 }
 
+/// Where one known agent's fit trials lie, for class-conditional Mahalanobis OOD distance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClassReference {
+    /// Per-feature mean for this class.
+    pub(crate) centre: Vec<f64>,
+    /// Per-feature shrunk standard deviation for this class.
+    pub(crate) std: Vec<f64>,
+}
+
 /// Where the fit trials lie, to tell how unusual another trial is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reference {
     pub(crate) centre: Vec<f64>,
     pub(crate) std: Vec<f64>,
+    /// Per-class centroids and shrunk spreads. Empty on legacy pooled-only models.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) per_class: Vec<ClassReference>,
 }
 
 impl Reference {
+    /// Fits a pooled reference centroid and spread across all fit rows.
     pub fn fit(x: &Matrix) -> Self {
         let (centre, std) = (0..x.columns())
             .map(|column| {
@@ -162,21 +183,92 @@ impl Reference {
                 (mean(&values), std)
             })
             .unzip();
-        Self { centre, std }
+        Self {
+            centre,
+            std,
+            per_class: Vec::new(),
+        }
+    }
+
+    /// Fits both the pooled reference and regularized per-class centroids/spreads so outsiders
+    /// sitting between known classes receive a large class-conditional Mahalanobis distance.
+    pub fn fit_classes(x: &Matrix, labels: &[usize], classes: usize) -> Self {
+        let pooled = Self::fit(x);
+        let cols = x.columns();
+        let mut per_class = Vec::new();
+        for class in 0..classes {
+            let class_rows: Vec<&[f64]> = x
+                .rows()
+                .zip(labels)
+                .filter_map(|(row, &label)| (label == class).then_some(row))
+                .collect();
+            if class_rows.len() < 2 {
+                continue;
+            }
+            let mut c_centre = Vec::with_capacity(cols);
+            let mut c_std = Vec::with_capacity(cols);
+            for col in 0..cols {
+                let vals: Vec<f64> = class_rows.iter().map(|r| r[col]).collect();
+                let mu = mean(&vals);
+                let sd_c = deviation(&vals);
+                let sd_g = pooled.std[col];
+                let shrunk = (CLASS_VARIANCE_WEIGHT * sd_c * sd_c
+                    + (1.0 - CLASS_VARIANCE_WEIGHT) * sd_g * sd_g)
+                    .sqrt();
+                c_centre.push(mu);
+                c_std.push(if shrunk > SMALLEST_SPREAD {
+                    shrunk
+                } else {
+                    1.0
+                });
+            }
+            per_class.push(ClassReference {
+                centre: c_centre,
+                std: c_std,
+            });
+        }
+        Self {
+            centre: pooled.centre,
+            std: pooled.std,
+            per_class,
+        }
+    }
+
+    /// Pooled RMS standardized distance from the global fit centroid.
+    pub fn pooled_distance(&self, features: &[f64]) -> f64 {
+        rms_standardized_distance(features, &self.centre, &self.std)
+    }
+
+    /// Minimum class-conditional Mahalanobis (diagonal-shrunk) distance across all known classes,
+    /// falling back to the pooled distance when per-class statistics were not recorded.
+    pub fn class_distance(&self, features: &[f64]) -> f64 {
+        if self.per_class.is_empty() {
+            return self.pooled_distance(features);
+        }
+        self.per_class
+            .iter()
+            .map(|c| rms_standardized_distance(features, &c.centre, &c.std))
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// How many standard deviations a trial lies from the centre, on average over the features.
+    /// Uses class-conditional Mahalanobis distance when per-class statistics are present, and
+    /// pooled centroid distance otherwise.
     pub fn distance(&self, features: &[f64]) -> f64 {
-        let squares: Vec<f64> = features
-            .iter()
-            .zip(self.centre.iter().zip(&self.std))
-            .map(|(value, (centre, std))| {
-                let z = (value - centre) / std;
-                z * z
-            })
-            .collect();
-        mean(&squares).sqrt()
+        self.class_distance(features)
     }
+}
+
+fn rms_standardized_distance(features: &[f64], centre: &[f64], std: &[f64]) -> f64 {
+    let squares: Vec<f64> = features
+        .iter()
+        .zip(centre.iter().zip(std))
+        .map(|(value, (centre, std))| {
+            let z = (value - centre) / std;
+            z * z
+        })
+        .collect();
+    mean(&squares).sqrt()
 }
 
 /// The scores of one trial for every agent, and how unusual the trial is.
@@ -186,6 +278,46 @@ pub struct Scored {
     pub scores: Vec<f64>,
     /// How far the run is from those that the model learned from.
     pub distance: f64,
+}
+
+impl Scored {
+    /// Gap between the top score and the runner-up score (0 when fewer than two scores exist).
+    pub fn margin(&self) -> f64 {
+        let Some((best, top)) = largest(&self.scores) else {
+            return 0.0;
+        };
+        let runner_up = self
+            .scores
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != best)
+            .map(|(_, s)| *s)
+            .reduce(f64::max)
+            .unwrap_or(0.0);
+        top - runner_up
+    }
+
+    /// Negative free-energy OOD score `-T * log(sum_c exp(s_c / T))` at `temperature = 1.0`.
+    /// Lower (more negative) energy corresponds to sharper, more confident class scores.
+    pub fn energy(&self) -> f64 {
+        if self.scores.is_empty() {
+            return 0.0;
+        }
+        let max_s = self
+            .scores
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
+        let sum_exp: f64 = self.scores.iter().map(|s| libm::exp(s - max_s)).sum();
+        -(max_s + libm::log(sum_exp))
+    }
+
+    /// Scalar nonconformity score combining uncertainty (`1 - top_score`) and OOD distance, used
+    /// for split-conformal calibration. Smaller values are more conforming (more in-distribution).
+    pub fn nonconformity(&self) -> f64 {
+        let top = largest(&self.scores).map_or(0.0, |(_, s)| s);
+        (1.0 - top) + 0.1 * self.distance
+    }
 }
 
 /// Limits that a trial has to meet to be named.
@@ -289,6 +421,100 @@ impl ScoreLimits {
             Some((limits, found)) => (limits, (GateStatus::Open, Some(found))),
         }
     }
+
+    /// Finite-sample split-conformal calibration over outsider nonconformity scores.
+    ///
+    /// Computes the conformal cutoff `q_hat` at level `alpha = rules.max_outsider_naming_rate`
+    /// such that at most `floor(alpha * (n_outsiders + 1)) - 1` calibration outsiders fall below
+    /// `q_hat`, giving a finite-sample bound on outsider naming under exchangeability.
+    pub fn calibrate_conformal(
+        known: &[(Scored, Option<usize>)],
+        outsiders: &[Scored],
+        rules: GateRules,
+    ) -> (f64, Verdict) {
+        if let Some(status) = missing_evidence(known.len(), outsiders.len(), rules) {
+            return (0.0, (status, None));
+        }
+        let mut out_nc: Vec<f64> = outsiders.iter().map(Scored::nonconformity).collect();
+        out_nc.sort_by(f64::total_cmp);
+        let n = out_nc.len();
+        let allowed = ((rules.max_outsider_naming_rate * (n as f64 + 1.0)).floor() as isize - 1)
+            .clamp(0, n as isize) as usize;
+        // Strict inequality `nc < q_hat` names at most `allowed` calibration outsiders.
+        let q_hat = if allowed == 0 {
+            out_nc[0] - 1e-12
+        } else if allowed >= n {
+            out_nc[n - 1] + 1e-12
+        } else {
+            out_nc[allowed]
+        };
+        let outsiders_named = outsiders
+            .iter()
+            .filter(|t| t.nonconformity() < q_hat)
+            .count();
+        let mut found = Named {
+            outsiders_named,
+            ..Named::default()
+        };
+        for (trial, truth) in known {
+            if trial.nonconformity() < q_hat {
+                if let Some((best, _)) = largest(&trial.scores) {
+                    if Some(best) == *truth {
+                        found.correct += 1;
+                    } else {
+                        found.wrong += 1;
+                    }
+                }
+            }
+        }
+        let verdict = check_rule(found, known.len(), outsiders.len(), rules);
+        (q_hat, verdict)
+    }
+
+    /// Chooses limits over a fine adaptive grid spanning observed calibration top scores, margin
+    /// gaps, and finer distance quantiles (floored at 0.5 to avoid zero-variance collapse).
+    pub fn calibrate_adaptive(
+        known: &[(Scored, Option<usize>)],
+        outsiders: &[Scored],
+        rules: GateRules,
+    ) -> (Self, Verdict) {
+        let usual = Self::default();
+        if let Some(status) = missing_evidence(known.len(), outsiders.len(), rules) {
+            return (usual, (status, None));
+        }
+        let most_outsiders = rules.max_outsider_naming_rate * outsiders.len() as f64;
+        let mut best: Option<(Self, Named)> = None;
+        for limits in adaptive_choices(known) {
+            let outsiders_named = outsiders.iter().filter(|t| limits.passes(t)).count();
+            if outsiders_named as f64 > most_outsiders {
+                continue;
+            }
+            let mut found = Named {
+                outsiders_named,
+                ..Named::default()
+            };
+            for (trial, truth) in known {
+                match limits.check(trial) {
+                    LimitCheck::Passed { best } if Some(best) == *truth => found.correct += 1,
+                    LimitCheck::Passed { .. } => found.wrong += 1,
+                    LimitCheck::TooUnusual | LimitCheck::TooClose => {}
+                }
+            }
+            if best
+                .as_ref()
+                .is_none_or(|b| better((&limits, found), (&b.0, b.1)))
+            {
+                best = Some((limits, found));
+            }
+        }
+        match best {
+            None => (usual, (GateStatus::NoThresholdMetOutsiderLimit, None)),
+            Some((limits, found)) if found.worth() <= 0 => {
+                (limits, (GateStatus::NoThresholdBeatsSilence, Some(found)))
+            }
+            Some((limits, found)) => (limits, (GateStatus::Open, Some(found))),
+        }
+    }
 }
 
 /// Every pair of limits to try, from what the calibration trials look like.
@@ -312,6 +538,50 @@ fn choices(known: &[(Scored, Option<usize>)]) -> Vec<ScoreLimits> {
             ..ScoreLimits::default()
         })
         .collect()
+}
+
+/// Fine adaptive grid of top-score, margin, and distance limits from calibration trials.
+fn adaptive_choices(known: &[(Scored, Option<usize>)]) -> Vec<ScoreLimits> {
+    let mut distances: Vec<f64> = known.iter().map(|(trial, _)| trial.distance).collect();
+    distances.sort_by(f64::total_cmp);
+    let mut dist_limits: Vec<f64> = ADAPTIVE_DISTANCE_SHARES
+        .iter()
+        .filter_map(|share| quantile(&distances, *share))
+        .map(|d| d.max(0.5))
+        .collect();
+    dist_limits.push(USUAL_DISTANCE);
+    dist_limits.sort_by(f64::total_cmp);
+    dist_limits.dedup();
+
+    let mut tops: Vec<f64> = ADAPTIVE_TOP_SCORES.to_vec();
+    let mut observed_tops: Vec<f64> = known
+        .iter()
+        .filter_map(|(trial, _)| largest(&trial.scores).map(|(_, s)| s))
+        .filter(|&s| s >= 0.5)
+        .collect();
+    observed_tops.sort_by(f64::total_cmp);
+    for q in [0.25, 0.40, 0.55, 0.70, 0.80, 0.90, 0.95] {
+        if let Some(v) = quantile(&observed_tops, q) {
+            tops.push(v);
+        }
+    }
+    tops.sort_by(f64::total_cmp);
+    tops.dedup();
+
+    let mut result =
+        Vec::with_capacity(tops.len() * ADAPTIVE_MARGIN_GAPS.len() * dist_limits.len());
+    for &min_top_score in &tops {
+        for &min_margin_gap in &ADAPTIVE_MARGIN_GAPS {
+            for &max_ood_z_distance in &dist_limits {
+                result.push(ScoreLimits {
+                    min_top_score,
+                    min_margin_gap,
+                    max_ood_z_distance,
+                });
+            }
+        }
+    }
+    result
 }
 
 /// More worth wins, then fewer outsiders named, then more right names, then stricter limits.

@@ -39,7 +39,7 @@ $ halbrand audit small.hb --target
 [exit 2]
 
 $ halbrand fit small.hb --model logisitc
-! error: invalid value 'logisitc' for '--model <MODEL>' [possible values: majority, single_feature, cell_purity, logistic, white_tree]; a similar value exists: 'logistic'; see halbrand fit --help
+! error: invalid value 'logisitc' for '--model <MODEL>' [possible values: majority, single_feature, cell_purity, logistic, residual_logistic, white_tree]; a similar value exists: 'logistic'; see halbrand fit --help
 [exit 2]
 
 $ halbrand demo --seed 99999999999999999999

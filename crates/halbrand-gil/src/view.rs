@@ -26,11 +26,17 @@ pub enum ViewKind {
     ScrollV1,
     /// The rhythm of typing, without the keys.
     TypingV1,
+    /// Action shares, burst lengths, first-occurrence positions, and sequence entropies.
+    RhythmV1,
+    /// Uninterrupted 3-action (trigram) motifs within segments.
+    NgramsV1,
+    /// Four-quartile action-share profile across the prefix from start to cutoff.
+    TrajectoryV1,
 }
 
 impl ViewKind {
     /// Every view.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::CountsV1,
         Self::CountsBitV1,
         Self::OrderV1,
@@ -39,6 +45,9 @@ impl ViewKind {
         Self::PointerV1,
         Self::ScrollV1,
         Self::TypingV1,
+        Self::RhythmV1,
+        Self::NgramsV1,
+        Self::TrajectoryV1,
     ];
 
     /// Reads a view name, with or without its `_v1`.
@@ -66,6 +75,9 @@ impl ViewKind {
             Self::PointerV1 => "pointer_v1",
             Self::ScrollV1 => "scroll_v1",
             Self::TypingV1 => "typing_v1",
+            Self::RhythmV1 => "rhythm_v1",
+            Self::NgramsV1 => "ngrams_v1",
+            Self::TrajectoryV1 => "trajectory_v1",
         }
     }
 
@@ -73,7 +85,13 @@ impl ViewKind {
     pub fn uses_vocabulary(self) -> bool {
         matches!(
             self,
-            Self::CountsV1 | Self::CountsBitV1 | Self::OrderV1 | Self::PathV1
+            Self::CountsV1
+                | Self::CountsBitV1
+                | Self::OrderV1
+                | Self::PathV1
+                | Self::RhythmV1
+                | Self::NgramsV1
+                | Self::TrajectoryV1
         )
     }
 
@@ -146,12 +164,17 @@ fn supported_input_modes(view: ViewKind, options: &ExtractOptions) -> Vec<InputM
         | ViewKind::CountsBitV1
         | ViewKind::OrderV1
         | ViewKind::PathV1
-        | ViewKind::TimingV1 => vec![MouseKeyboard, Touch, Pen, Assisted, Programmatic, Unknown],
+        | ViewKind::TimingV1
+        | ViewKind::RhythmV1
+        | ViewKind::NgramsV1
+        | ViewKind::TrajectoryV1 => {
+            vec![MouseKeyboard, Touch, Pen, Assisted, Programmatic, Unknown]
+        }
     }
 }
 
 fn columns(view: ViewKind, options: &ExtractOptions) -> Vec<Column> {
-    use PhysicalUnit::{BooleanFlag, Count, Milliseconds, Ratio};
+    use PhysicalUnit::{BooleanFlag, Count, Dimensionless, Milliseconds, Ratio};
     let vocabulary = &options.vocabulary;
     match view {
         ViewKind::CountsV1 | ViewKind::CountsBitV1 => {
@@ -245,5 +268,89 @@ fn columns(view: ViewKind, options: &ExtractOptions) -> Vec<Column> {
                 "How many times between key presses the median is taken over.",
             ),
         ],
+        ViewKind::RhythmV1 => {
+            let mut cols = Vec::with_capacity(vocabulary.len() * 3 + 5);
+            for a in vocabulary {
+                cols.push(column(
+                    format!("share_{a}"),
+                    Ratio,
+                    format!("Share of visible events named '{a}'."),
+                ));
+                cols.push(column(
+                    format!("max_run_{a}"),
+                    Count,
+                    format!("Longest uninterrupted streak of '{a}' events."),
+                ));
+                cols.push(column(
+                    format!("first_pos_{a}"),
+                    Ratio,
+                    format!("Relative position of the first '{a}' event, or 1 if absent."),
+                ));
+            }
+            cols.push(column(
+                "action_entropy",
+                Dimensionless,
+                "Shannon entropy in nats over observed action kinds.",
+            ));
+            cols.push(column(
+                "transition_entropy",
+                Dimensionless,
+                "Shannon entropy in nats over uninterrupted neighbouring action pairs.",
+            ));
+            cols.push(column(
+                "mean_run_length",
+                Ratio,
+                "Mean length of uninterrupted streaks of the same action kind.",
+            ));
+            cols.push(column(
+                "unique_action_count",
+                Count,
+                "Number of distinct action kinds observed.",
+            ));
+            cols.push(column(
+                "total_observed_events",
+                Count,
+                "How many events there are, including those outside the vocabulary.",
+            ));
+            cols
+        }
+        ViewKind::NgramsV1 => {
+            let mut cols = Vec::with_capacity(vocabulary.len().pow(3) + 1);
+            for a in vocabulary {
+                for b in vocabulary {
+                    for c in vocabulary {
+                        cols.push(column(
+                            format!("trigram_{a}_{b}_{c}"),
+                            Count,
+                            format!("How often '{a}', '{b}', '{c}' occurred in order without a gap."),
+                        ));
+                    }
+                }
+            }
+            cols.push(column(
+                "eligible_triple_count",
+                Count,
+                "How many uninterrupted triples of neighbouring events there are, including triples outside the vocabulary.",
+            ));
+            cols
+        }
+        ViewKind::TrajectoryV1 => {
+            let mut cols = Vec::with_capacity(vocabulary.len() * 4 + 1);
+            for q in 1..=4 {
+                for a in vocabulary {
+                    cols.push(column(
+                        format!("q{q}_share_{a}"),
+                        Ratio,
+                        format!("Share of events in quartile {q} of the prefix named '{a}'."),
+                    ));
+                }
+            }
+            cols.push(column(
+                "total_observed_events",
+                Count,
+                "How many events there are, including those outside the vocabulary.",
+            ));
+            cols
+        }
     }
 }

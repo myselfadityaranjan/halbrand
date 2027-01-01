@@ -122,6 +122,56 @@ The rhythm of typing. It reads `key_press` events, which say that a key was pres
 
 Nothing is measured across a key press flagged `automated_insert` or `composition_span`, because nobody typed it key by key, or across one from a mode that is not in `allowed_typing_modes`. With fewer than `min_timing_pairs` times there is no result (`valid_key_pairs_0_below_min_2`, or `unsupported_typing_input_mode` if there were key presses from other modes).
 
+## `rhythm_v1`
+
+Action shares, uninterrupted burst lengths, relative first-occurrence positions, and sequence entropies.
+
+| Name | Unit | What it measures | Example |
+| --- | --- | --- | --- |
+| `share_read` | ratio | Share of visible events named 'read'. | 0.167 |
+| `max_run_read` | count | Longest uninterrupted streak of 'read' events. | 1 |
+| `first_pos_read` | ratio | Relative position of the first 'read' event, or 1 if absent. | 0 |
+| `share_open` | ratio | Share of visible events named 'open'. | 0.083 |
+| `max_run_open` | count | Longest uninterrupted streak of 'open' events. | 1 |
+| `first_pos_open` | ratio | Relative position of the first 'open' event, or 1 if absent. | 0.091 |
+| `action_entropy` | dimensionless | Shannon entropy in nats over observed action kinds. | 1.705 |
+| `transition_entropy` | dimensionless | Shannon entropy in nats over uninterrupted neighbouring action pairs. | 2.146 |
+| `mean_run_length` | ratio | Mean length of uninterrupted streaks of the same action kind. | 1.714 |
+| `unique_action_count` | count | Number of distinct action kinds observed. | 6 |
+| `total_observed_events` | count | How many events there are, including those outside the vocabulary. | 12 |
+
+## `ngrams_v1`
+
+Uninterrupted 3-event (trigram) motif counts within segments. Without any uninterrupted 3-event window there is no result (`no_valid_triples_in_segments`).
+
+| Name | Unit | What it measures | Example |
+| --- | --- | --- | --- |
+| `trigram_read_read_read` | count | How often 'read', 'read', 'read' occurred in order without a gap. | 0 |
+| `trigram_read_read_open` | count | How often 'read', 'read', 'open' occurred in order without a gap. | 0 |
+| `trigram_read_open_read` | count | How often 'read', 'open', 'read' occurred in order without a gap. | 0 |
+| `trigram_read_open_open` | count | How often 'read', 'open', 'open' occurred in order without a gap. | 0 |
+| `trigram_open_read_read` | count | How often 'open', 'read', 'read' occurred in order without a gap. | 0 |
+| `trigram_open_read_open` | count | How often 'open', 'read', 'open' occurred in order without a gap. | 0 |
+| `trigram_open_open_read` | count | How often 'open', 'open', 'read' occurred in order without a gap. | 0 |
+| `trigram_open_open_open` | count | How often 'open', 'open', 'open' occurred in order without a gap. | 0 |
+| `eligible_triple_count` | count | How many uninterrupted triples of neighbouring events there are, including triples outside the vocabulary. | 10 |
+
+## `trajectory_v1`
+
+Action shares across four sequential quartiles of the visible prefix, capturing how behavior shifts from start to cutoff. With fewer than four visible events there is no result (`fewer_than_four_events`, or `no_visible_events_at_cutoff` when empty).
+
+| Name | Unit | What it measures | Example |
+| --- | --- | --- | --- |
+| `q1_share_read` | ratio | Share of events in quartile 1 of the prefix named 'read'. | 0.333 |
+| `q1_share_open` | ratio | Share of events in quartile 1 of the prefix named 'open'. | 0.333 |
+| `q2_share_read` | ratio | Share of events in quartile 2 of the prefix named 'read'. | 0.333 |
+| `q2_share_open` | ratio | Share of events in quartile 2 of the prefix named 'open'. | 0 |
+| `q3_share_read` | ratio | Share of events in quartile 3 of the prefix named 'read'. | 0 |
+| `q3_share_open` | ratio | Share of events in quartile 3 of the prefix named 'open'. | 0 |
+| `q4_share_read` | ratio | Share of events in quartile 4 of the prefix named 'read'. | 0 |
+| `q4_share_open` | ratio | Share of events in quartile 4 of the prefix named 'open'. | 0 |
+| `total_observed_events` | count | How many events there are, including those outside the vocabulary. | 12 |
+
 ## Where a recording is cut
 
 Nothing is measured across a place where something may be missing:

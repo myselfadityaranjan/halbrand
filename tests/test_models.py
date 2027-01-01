@@ -167,7 +167,7 @@ def test_every_split_of_the_tree_is_as_good_as_the_one_of_scikit_learn(
 
 def test_estimators_by_input() -> None:
     assert estimators_for_input("exact_key") == ["cell_purity"]
-    vectors = ["logistic", "majority", "single_feature", "white_tree"]
+    vectors = ["logistic", "majority", "residual_logistic", "single_feature", "white_tree"]
     assert estimators_for_input("feature_vector") == vectors
 
 

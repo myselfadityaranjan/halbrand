@@ -136,6 +136,26 @@ pub fn largest(scores: &[f64]) -> Option<(usize, f64)> {
     Some((first, top))
 }
 
+/// Shannon entropy in nats (`-sum p * ln(p)`) over nonnegative counts, computed with `libm::log`
+/// so results are bit-identical across architectures and WebAssembly.
+#[must_use]
+pub fn entropy(counts: &[usize]) -> f64 {
+    let total: usize = counts.iter().sum();
+    if total == 0 {
+        return 0.0;
+    }
+    let denom = total as f64;
+    let terms: Vec<f64> = counts
+        .iter()
+        .filter(|&&c| c > 0)
+        .map(|&c| {
+            let p = c as f64 / denom;
+            -p * libm::log(p)
+        })
+        .collect();
+    sum(&terms).max(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

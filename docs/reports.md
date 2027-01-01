@@ -1452,6 +1452,7 @@ Some fields only have certain words as their value.
 | `single_feature` | Uses the one feature that separates the agents best. |
 | `cell_purity` | Looks up which agent usually leaves exactly this key. |
 | `logistic` | Logistic regression on all features. |
+| `residual_logistic` | Logistic regression trained on per-harness mean-centered features with class-conditional Mahalanobis OOD gating. |
 | `white_tree` | A small decision tree. |
 
 ### `InputKind`
