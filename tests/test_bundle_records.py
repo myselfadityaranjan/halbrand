@@ -332,6 +332,7 @@ def test_a_study_written_with_pyarrow_reads_the_same() -> None:
     # The study does not set this limit, and the default was raised since.
     assert found["study"]["audit"].pop("solver_work_limit") == 5_000_000_000
     assert expected["study"]["audit"].pop("solver_work_limit") == 2_000_000_000
+    assert expected["study"].pop("continuity") is None
     assert found == expected
     # Equal numbers can have different types, and the order of fields is not part of equality.
     for table in ("assignments", "observations", "context", "labels", "splits"):

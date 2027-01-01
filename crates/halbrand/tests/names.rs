@@ -40,15 +40,15 @@ fn in_reports() -> impl IntoIterator<Item = &'static str> {
         FrontierPointStatus FrontierReport FrontierStatus GateCalibration GateReport GateRules
         GateSettings GateStatus GroupedInterval GroupedMethod HarnessComparison HarnessEffect
         ImportedRuns ImportedWith InputKind JointSuccess KeyReport Known KnownCounts KnownScore
-        LeftOut LeftOutTrial LengthAlone LimitCheck LimitedStep Manifest MissingSlot ModelInput
-        ModelResult ModelSettings Named NotCompared Outcome OutsiderAgent OutsiderComparison
-        OutsiderCounts OutsiderScore Outsiders PairedSensitivity PairedTest Part Prediction
-        ReasonLeftOut Reliability ReliabilityBin RepairRecommendation RuleReport ScoreCalibration
-        ScoreComparison ScoreLimits ScoreVerdict Scorecard Scored ScoredTrial SelectedBecause
-        SelectionResult ShuffleCheck Slice Slices SpanCounts SplitOrigin SplitRole StopReason
-        TestOpening TestSet ToolUse TrainingData Uncertainty UnreadableTraces Verdict ViewDescriptor
-        ViewReport VocabularyCoverage WarningCode WideField WithdrawalImpact WithdrawalRecord
-        WithdrawnTrial Witness ZeroBudgetReport
+        LeftOut LeftOutTrial LengthAlone LimitCheck LimitedStep LostRuns Manifest MissingSlot
+        ModelInput ModelResult ModelSettings Named NotCompared Outcome OutlyingScore OutsiderAgent
+        OutsiderComparison OutsiderCounts OutsiderScore Outsiders PairedSensitivity PairedTest Part
+        Prediction ReasonLeftOut Reliability ReliabilityBin RepairRecommendation RuleReport
+        ScoreCalibration ScoreComparison ScoreLimits ScoreVerdict Scorecard Scored ScoredTrial
+        SelectedBecause SelectionResult ShuffleCheck Slice Slices SpanCounts SplitOrigin SplitRole
+        StopReason TestOpening TestSet TooFewScores ToolUse TrainingData Uncertainty
+        UnreadableTraces Verdict ViewDescriptor ViewReport VocabularyCoverage WarningCode WholeRuns
+        WideField WithdrawalImpact WithdrawalRecord WithdrawnTrial Witness ZeroBudgetReport
     }
 }
 
