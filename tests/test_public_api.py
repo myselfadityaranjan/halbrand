@@ -270,6 +270,25 @@ def updated_study(root: Path) -> hb.Study:
     return make_study(root, trials)
 
 
+def long_study(root: Path) -> hb.Study:
+    """All runs go on after the only cutoff, and those of the first task failed."""
+    trials = [
+        trial(f"t{task}", agent, runner, [kind] * 20, status="completed" if task else "failed")
+        for task in range(12)
+        for agent, kind in (("A", "read"), ("B", "open"))
+        for runner in ("x", "y")
+    ]
+    return make_study(root, trials)
+
+
+def barely_scored_study(root: Path) -> hb.Study:
+    """Only one task has scores."""
+    study = updated_study(root)
+    runs = [row["trial_id"] for row in study.bundle.read_assignments()]
+    study.bundle.write_outcomes([{"trial_id": run, "score": 1} for run in runs[:4]])
+    return study
+
+
 def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     """The type and the content of what the steps say about a few different studies."""
     write(traces / "harness-1/agent-a/40.json", "{")
@@ -280,7 +299,9 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     yield reports.ImportReport, hb.import_traces(folder / "spans", folder / "spans.hb")
     imported = hb.Study(folder / "imported.hb")
     runs = [row["trial_id"] for row in imported.bundle.read_assignments()]
-    imported.bundle.write_outcomes([{"trial_id": run, "score": len(run) % 3} for run in runs])
+    scores = [1000, *(len(run) % 3 for run in runs[1:])]
+    outcomes = [{"trial_id": run, "score": s} for run, s in zip(runs, scores, strict=True)]
+    imported.bundle.write_outcomes(outcomes)
     tested = hb.Study.synthetic(folder / "tested.hb")
     tested.train()
     tested.evaluate()
@@ -288,6 +309,8 @@ def reports_of_steps(folder: Path, traces: Path) -> Iterator[tuple[Any, Any]]:
     yield reports.TestUse, tested.bundle.record_test_opening(["logistic"])
     yield reports.AuditReport, stopped_audit(folder)
     yield reports.CheckReport, updated_study(folder / "updated.hb").check()
+    yield reports.CheckReport, long_study(folder / "long.hb").check()
+    yield reports.CheckReport, barely_scored_study(folder / "scored.hb").check()
     studies = [
         hb.Study.synthetic(folder / "companion.hb"),
         hb.Study.synthetic(folder / "nine.hb", preset="nine_agents"),

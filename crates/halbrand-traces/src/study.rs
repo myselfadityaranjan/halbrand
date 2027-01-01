@@ -514,11 +514,17 @@ impl fmt::Display for TaskKey<'_> {
 
 type ByTask<'a> = BTreeMap<TaskKey<'a>, BTreeMap<CellKey<'a>, Vec<&'a Run>>>;
 
+/// The runs of each agent in each harness, by task. Repeats are in the order of their names, whatever
+/// order the files have.
 fn by_task(runs: &[Run]) -> ByTask<'_> {
     let mut by_task = ByTask::new();
     for run in runs {
         let of_task = by_task.entry(TaskKey::of(run)).or_default();
         of_task.entry(cell_of(run)).or_default().push(run);
+    }
+    for repeats in by_task.values_mut().flat_map(BTreeMap::values_mut) {
+        // The shorter name first, so that 10 comes after 9.
+        repeats.sort_by_key(|run| run.repeat.as_deref().map(|name| (name.len(), name)));
     }
     by_task
 }

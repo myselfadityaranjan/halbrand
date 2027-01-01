@@ -1,4 +1,137 @@
 {
+  "long runs, equally long: alike": {
+    "100": {
+      "verdicts": {
+        "no_difference": 36,
+        "runs_go_on": 3,
+        "unclear": 161
+      },
+      "coverage": 0.975
+    },
+    "300": {
+      "verdicts": {
+        "no_difference": 70,
+        "runs_go_on": 2,
+        "unclear": 8
+      },
+      "coverage": 0.9625
+    }
+  },
+  "long runs, equally long: same difference": {
+    "100": {
+      "verdicts": {
+        "holds": 75,
+        "runs_go_on": 5,
+        "unclear": 120
+      },
+      "coverage": 1.0
+    },
+    "300": {
+      "verdicts": {
+        "holds": 78,
+        "runs_go_on": 2
+      },
+      "coverage": 1.0
+    }
+  },
+  "long runs, in each harness another agent longer: alike": {
+    "100": {
+      "verdicts": {
+        "depends_on_harness": 88,
+        "runs_go_on": 2,
+        "unclear": 110
+      },
+      "coverage": 0.97
+    },
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 80
+      },
+      "coverage": 0.975
+    }
+  },
+  "long runs, in each harness another agent longer: same difference": {
+    "100": {
+      "verdicts": {
+        "runs_go_on": 71,
+        "unclear": 129
+      },
+      "coverage": 0.995
+    },
+    "300": {
+      "verdicts": {
+        "runs_go_on": 80
+      },
+      "coverage": 0.975
+    }
+  },
+  "long runs, one agent longer in one harness: alike": {
+    "100": {
+      "verdicts": {
+        "depends_on_harness": 1,
+        "runs_go_on": 9,
+        "unclear": 190
+      },
+      "coverage": 0.985
+    },
+    "300": {
+      "verdicts": {
+        "depends_on_harness": 5,
+        "runs_go_on": 24,
+        "unclear": 51
+      },
+      "coverage": 0.975
+    }
+  },
+  "long runs, one agent longer in one harness: same difference": {
+    "100": {
+      "verdicts": {
+        "holds": 3,
+        "runs_go_on": 75,
+        "unclear": 122
+      },
+      "coverage": 0.995
+    },
+    "300": {
+      "verdicts": {
+        "holds": 1,
+        "runs_go_on": 79
+      },
+      "coverage": 1.0
+    }
+  },
+  "long runs, one agent longer: alike": {
+    "100": {
+      "verdicts": {
+        "runs_go_on": 2,
+        "unclear": 198
+      },
+      "coverage": 0.985
+    },
+    "300": {
+      "verdicts": {
+        "holds": 9,
+        "runs_go_on": 2,
+        "unclear": 69
+      },
+      "coverage": 0.975
+    }
+  },
+  "long runs, one agent longer: same difference": {
+    "100": {
+      "verdicts": {
+        "holds": 79,
+        "unclear": 121
+      },
+      "coverage": 0.995
+    },
+    "300": {
+      "verdicts": {
+        "holds": 80
+      },
+      "coverage": 1.0
+    }
+  },
   "made up: 8 agents alike in 3 harnesses, 84 comparisons": {
     "30": {
       "verdicts": {
@@ -803,6 +936,837 @@
         "holds": 200
       },
       "coverage": 0.995
+    }
+  },
+  "scores by chance: 10 agents in 2 harnesses": {
+    "10": {
+      "verdicts": {
+        "cannot_tell": 19645,
+        "yes": 355
+      }
+    },
+    "12": {
+      "verdicts": {
+        "cannot_tell": 19605,
+        "yes": 395
+      }
+    },
+    "13": {
+      "verdicts": {
+        "cannot_tell": 19650,
+        "yes": 350
+      }
+    },
+    "14": {
+      "verdicts": {
+        "cannot_tell": 19512,
+        "yes": 488
+      }
+    },
+    "15": {
+      "verdicts": {
+        "cannot_tell": 19380,
+        "yes": 620
+      }
+    },
+    "16": {
+      "verdicts": {
+        "cannot_tell": 19390,
+        "yes": 610
+      }
+    },
+    "17": {
+      "verdicts": {
+        "cannot_tell": 19559,
+        "yes": 441
+      }
+    },
+    "18": {
+      "verdicts": {
+        "cannot_tell": 19539,
+        "yes": 461
+      }
+    },
+    "20": {
+      "verdicts": {
+        "cannot_tell": 19544,
+        "yes": 456
+      }
+    },
+    "25": {
+      "verdicts": {
+        "cannot_tell": 19533,
+        "yes": 467
+      }
+    },
+    "30": {
+      "verdicts": {
+        "cannot_tell": 19535,
+        "yes": 465
+      }
+    },
+    "50": {
+      "verdicts": {
+        "cannot_tell": 19571,
+        "yes": 429
+      }
+    }
+  },
+  "scores by chance: 2 agents in 2 harnesses": {
+    "10": {
+      "verdicts": {
+        "cannot_tell": 19347,
+        "yes": 653
+      }
+    },
+    "12": {
+      "verdicts": {
+        "cannot_tell": 19536,
+        "yes": 464
+      }
+    },
+    "13": {
+      "verdicts": {
+        "cannot_tell": 19575,
+        "yes": 425
+      }
+    },
+    "14": {
+      "verdicts": {
+        "cannot_tell": 19540,
+        "yes": 460
+      }
+    },
+    "15": {
+      "verdicts": {
+        "cannot_tell": 19527,
+        "yes": 473
+      }
+    },
+    "16": {
+      "verdicts": {
+        "cannot_tell": 19507,
+        "yes": 493
+      }
+    },
+    "17": {
+      "verdicts": {
+        "cannot_tell": 19501,
+        "yes": 499
+      }
+    },
+    "18": {
+      "verdicts": {
+        "cannot_tell": 19491,
+        "yes": 509
+      }
+    },
+    "20": {
+      "verdicts": {
+        "cannot_tell": 19462,
+        "yes": 538
+      }
+    },
+    "25": {
+      "verdicts": {
+        "cannot_tell": 19497,
+        "yes": 503
+      }
+    },
+    "30": {
+      "verdicts": {
+        "cannot_tell": 19517,
+        "yes": 483
+      }
+    },
+    "50": {
+      "verdicts": {
+        "cannot_tell": 19542,
+        "yes": 458
+      }
+    }
+  },
+  "scores by chance: 3 agents in 3 harnesses": {
+    "10": {
+      "verdicts": {
+        "cannot_tell": 19615,
+        "yes": 385
+      }
+    },
+    "12": {
+      "verdicts": {
+        "cannot_tell": 19401,
+        "yes": 599
+      }
+    },
+    "13": {
+      "verdicts": {
+        "cannot_tell": 19452,
+        "yes": 548
+      }
+    },
+    "14": {
+      "verdicts": {
+        "cannot_tell": 19437,
+        "yes": 563
+      }
+    },
+    "15": {
+      "verdicts": {
+        "cannot_tell": 19553,
+        "yes": 447
+      }
+    },
+    "16": {
+      "verdicts": {
+        "cannot_tell": 19508,
+        "yes": 492
+      }
+    },
+    "17": {
+      "verdicts": {
+        "cannot_tell": 19545,
+        "yes": 455
+      }
+    },
+    "18": {
+      "verdicts": {
+        "cannot_tell": 19521,
+        "yes": 479
+      }
+    },
+    "20": {
+      "verdicts": {
+        "cannot_tell": 19489,
+        "yes": 511
+      }
+    },
+    "25": {
+      "verdicts": {
+        "cannot_tell": 19455,
+        "yes": 545
+      }
+    },
+    "30": {
+      "verdicts": {
+        "cannot_tell": 19475,
+        "yes": 525
+      }
+    },
+    "50": {
+      "verdicts": {
+        "cannot_tell": 19506,
+        "yes": 494
+      }
+    }
+  },
+  "scores by chance: 3 agents in 4 harnesses": {
+    "10": {
+      "verdicts": {
+        "cannot_tell": 19307,
+        "yes": 693
+      }
+    },
+    "12": {
+      "verdicts": {
+        "cannot_tell": 19606,
+        "yes": 394
+      }
+    },
+    "13": {
+      "verdicts": {
+        "cannot_tell": 19498,
+        "yes": 502
+      }
+    },
+    "14": {
+      "verdicts": {
+        "cannot_tell": 19388,
+        "yes": 612
+      }
+    },
+    "15": {
+      "verdicts": {
+        "cannot_tell": 19306,
+        "yes": 694
+      }
+    },
+    "16": {
+      "verdicts": {
+        "cannot_tell": 19559,
+        "yes": 441
+      }
+    },
+    "17": {
+      "verdicts": {
+        "cannot_tell": 19519,
+        "yes": 481
+      }
+    },
+    "18": {
+      "verdicts": {
+        "cannot_tell": 19480,
+        "yes": 520
+      }
+    },
+    "20": {
+      "verdicts": {
+        "cannot_tell": 19519,
+        "yes": 481
+      }
+    },
+    "25": {
+      "verdicts": {
+        "cannot_tell": 19425,
+        "yes": 575
+      }
+    },
+    "30": {
+      "verdicts": {
+        "cannot_tell": 19523,
+        "yes": 477
+      }
+    },
+    "50": {
+      "verdicts": {
+        "cannot_tell": 19535,
+        "yes": 465
+      }
+    }
+  },
+  "scores by chance: 4 agents in 3 harnesses": {
+    "10": {
+      "verdicts": {
+        "cannot_tell": 19331,
+        "yes": 669
+      }
+    },
+    "12": {
+      "verdicts": {
+        "cannot_tell": 19635,
+        "yes": 365
+      }
+    },
+    "13": {
+      "verdicts": {
+        "cannot_tell": 19517,
+        "yes": 483
+      }
+    },
+    "14": {
+      "verdicts": {
+        "cannot_tell": 19443,
+        "yes": 557
+      }
+    },
+    "15": {
+      "verdicts": {
+        "cannot_tell": 19340,
+        "yes": 660
+      }
+    },
+    "16": {
+      "verdicts": {
+        "cannot_tell": 19576,
+        "yes": 424
+      }
+    },
+    "17": {
+      "verdicts": {
+        "cannot_tell": 19535,
+        "yes": 465
+      }
+    },
+    "18": {
+      "verdicts": {
+        "cannot_tell": 19497,
+        "yes": 503
+      }
+    },
+    "20": {
+      "verdicts": {
+        "cannot_tell": 19537,
+        "yes": 463
+      }
+    },
+    "25": {
+      "verdicts": {
+        "cannot_tell": 19449,
+        "yes": 551
+      }
+    },
+    "30": {
+      "verdicts": {
+        "cannot_tell": 19518,
+        "yes": 482
+      }
+    },
+    "50": {
+      "verdicts": {
+        "cannot_tell": 19523,
+        "yes": 477
+      }
+    }
+  },
+  "scores by chance: 4 agents in 4 harnesses": {
+    "10": {
+      "verdicts": {
+        "cannot_tell": 19716,
+        "yes": 284
+      }
+    },
+    "12": {
+      "verdicts": {
+        "cannot_tell": 19235,
+        "yes": 765
+      }
+    },
+    "13": {
+      "verdicts": {
+        "cannot_tell": 19517,
+        "yes": 483
+      }
+    },
+    "14": {
+      "verdicts": {
+        "cannot_tell": 19569,
+        "yes": 431
+      }
+    },
+    "15": {
+      "verdicts": {
+        "cannot_tell": 19479,
+        "yes": 521
+      }
+    },
+    "16": {
+      "verdicts": {
+        "cannot_tell": 19359,
+        "yes": 641
+      }
+    },
+    "17": {
+      "verdicts": {
+        "cannot_tell": 19273,
+        "yes": 727
+      }
+    },
+    "18": {
+      "verdicts": {
+        "cannot_tell": 19561,
+        "yes": 439
+      }
+    },
+    "20": {
+      "verdicts": {
+        "cannot_tell": 19513,
+        "yes": 487
+      }
+    },
+    "25": {
+      "verdicts": {
+        "cannot_tell": 19415,
+        "yes": 585
+      }
+    },
+    "30": {
+      "verdicts": {
+        "cannot_tell": 19506,
+        "yes": 494
+      }
+    },
+    "50": {
+      "verdicts": {
+        "cannot_tell": 19564,
+        "yes": 436
+      }
+    }
+  },
+  "scores by chance: 5 agents in 2 harnesses": {
+    "10": {
+      "verdicts": {
+        "cannot_tell": 19596,
+        "yes": 404
+      }
+    },
+    "12": {
+      "verdicts": {
+        "cannot_tell": 19353,
+        "yes": 647
+      }
+    },
+    "13": {
+      "verdicts": {
+        "cannot_tell": 19408,
+        "yes": 592
+      }
+    },
+    "14": {
+      "verdicts": {
+        "cannot_tell": 19556,
+        "yes": 444
+      }
+    },
+    "15": {
+      "verdicts": {
+        "cannot_tell": 19623,
+        "yes": 377
+      }
+    },
+    "16": {
+      "verdicts": {
+        "cannot_tell": 19577,
+        "yes": 423
+      }
+    },
+    "17": {
+      "verdicts": {
+        "cannot_tell": 19588,
+        "yes": 412
+      }
+    },
+    "18": {
+      "verdicts": {
+        "cannot_tell": 19541,
+        "yes": 459
+      }
+    },
+    "20": {
+      "verdicts": {
+        "cannot_tell": 19461,
+        "yes": 539
+      }
+    },
+    "25": {
+      "verdicts": {
+        "cannot_tell": 19519,
+        "yes": 481
+      }
+    },
+    "30": {
+      "verdicts": {
+        "cannot_tell": 19509,
+        "yes": 491
+      }
+    },
+    "50": {
+      "verdicts": {
+        "cannot_tell": 19533,
+        "yes": 467
+      }
+    }
+  },
+  "scores by chance: 6 agents in 4 harnesses": {
+    "10": {
+      "verdicts": {
+        "cannot_tell": 19619,
+        "yes": 381
+      }
+    },
+    "12": {
+      "verdicts": {
+        "cannot_tell": 19503,
+        "yes": 497
+      }
+    },
+    "13": {
+      "verdicts": {
+        "cannot_tell": 19257,
+        "yes": 743
+      }
+    },
+    "14": {
+      "verdicts": {
+        "cannot_tell": 19526,
+        "yes": 474
+      }
+    },
+    "15": {
+      "verdicts": {
+        "cannot_tell": 19569,
+        "yes": 431
+      }
+    },
+    "16": {
+      "verdicts": {
+        "cannot_tell": 19435,
+        "yes": 565
+      }
+    },
+    "17": {
+      "verdicts": {
+        "cannot_tell": 19291,
+        "yes": 709
+      }
+    },
+    "18": {
+      "verdicts": {
+        "cannot_tell": 19413,
+        "yes": 587
+      }
+    },
+    "20": {
+      "verdicts": {
+        "cannot_tell": 19467,
+        "yes": 533
+      }
+    },
+    "25": {
+      "verdicts": {
+        "cannot_tell": 19534,
+        "yes": 466
+      }
+    },
+    "30": {
+      "verdicts": {
+        "cannot_tell": 19511,
+        "yes": 489
+      }
+    },
+    "50": {
+      "verdicts": {
+        "cannot_tell": 19528,
+        "yes": 472
+      }
+    }
+  },
+  "scores by chance: 8 agents in 2 harnesses": {
+    "10": {
+      "verdicts": {
+        "cannot_tell": 19549,
+        "yes": 451
+      }
+    },
+    "12": {
+      "verdicts": {
+        "cannot_tell": 19372,
+        "yes": 628
+      }
+    },
+    "13": {
+      "verdicts": {
+        "cannot_tell": 19479,
+        "yes": 521
+      }
+    },
+    "14": {
+      "verdicts": {
+        "cannot_tell": 19533,
+        "yes": 467
+      }
+    },
+    "15": {
+      "verdicts": {
+        "cannot_tell": 19598,
+        "yes": 402
+      }
+    },
+    "16": {
+      "verdicts": {
+        "cannot_tell": 19509,
+        "yes": 491
+      }
+    },
+    "17": {
+      "verdicts": {
+        "cannot_tell": 19457,
+        "yes": 543
+      }
+    },
+    "18": {
+      "verdicts": {
+        "cannot_tell": 19407,
+        "yes": 593
+      }
+    },
+    "20": {
+      "verdicts": {
+        "cannot_tell": 19482,
+        "yes": 518
+      }
+    },
+    "25": {
+      "verdicts": {
+        "cannot_tell": 19553,
+        "yes": 447
+      }
+    },
+    "30": {
+      "verdicts": {
+        "cannot_tell": 19529,
+        "yes": 471
+      }
+    },
+    "50": {
+      "verdicts": {
+        "cannot_tell": 19567,
+        "yes": 433
+      }
+    }
+  },
+  "scores, 0% of the unsolved runs in one cell fail: the gap changes": {
+    "100": {
+      "verdicts": {
+        "changes_with_harness": 16087,
+        "unclear": 3913
+      }
+    },
+    "300": {
+      "verdicts": {
+        "changes_with_harness": 19982,
+        "unclear": 18
+      }
+    },
+    "1000": {
+      "verdicts": {
+        "changes_with_harness": 20000
+      }
+    }
+  },
+  "scores, 0% of the unsolved runs in one cell fail: the gap stays": {
+    "100": {
+      "verdicts": {
+        "changes_with_harness": 484,
+        "unclear": 19516
+      }
+    },
+    "300": {
+      "verdicts": {
+        "changes_with_harness": 497,
+        "holds": 11,
+        "unclear": 19492
+      }
+    },
+    "1000": {
+      "verdicts": {
+        "changes_with_harness": 484,
+        "holds": 16454,
+        "unclear": 3062
+      }
+    }
+  },
+  "scores, 20% of the unsolved runs in one cell fail: the gap changes": {
+    "100": {
+      "verdicts": {
+        "changes_with_harness": 11037,
+        "unclear": 8963
+      }
+    },
+    "300": {
+      "verdicts": {
+        "changes_with_harness": 19457,
+        "unclear": 543
+      }
+    },
+    "1000": {
+      "verdicts": {
+        "changes_with_harness": 20000
+      }
+    }
+  },
+  "scores, 20% of the unsolved runs in one cell fail: the gap stays": {
+    "100": {
+      "verdicts": {
+        "changes_with_harness": 880,
+        "unclear": 19120
+      }
+    },
+    "300": {
+      "verdicts": {
+        "changes_with_harness": 1690,
+        "missing_scores": 2,
+        "unclear": 18308
+      }
+    },
+    "1000": {
+      "verdicts": {
+        "changes_with_harness": 5028,
+        "holds": 1800,
+        "missing_scores": 5786,
+        "unclear": 7386
+      }
+    }
+  },
+  "scores, 5% of the unsolved runs in one cell fail: the gap changes": {
+    "100": {
+      "verdicts": {
+        "changes_with_harness": 15012,
+        "unclear": 4988
+      }
+    },
+    "300": {
+      "verdicts": {
+        "changes_with_harness": 19951,
+        "unclear": 49
+      }
+    },
+    "1000": {
+      "verdicts": {
+        "changes_with_harness": 20000
+      }
+    }
+  },
+  "scores, 5% of the unsolved runs in one cell fail: the gap stays": {
+    "100": {
+      "verdicts": {
+        "changes_with_harness": 517,
+        "unclear": 19483
+      }
+    },
+    "300": {
+      "verdicts": {
+        "changes_with_harness": 539,
+        "missing_scores": 4,
+        "unclear": 19457
+      }
+    },
+    "1000": {
+      "verdicts": {
+        "changes_with_harness": 715,
+        "holds": 13895,
+        "missing_scores": 1825,
+        "unclear": 3565
+      }
+    }
+  },
+  "scores, 70% of the unsolved runs in one cell fail: the gap changes": {
+    "100": {
+      "verdicts": {
+        "changes_with_harness": 505,
+        "unclear": 19495
+      }
+    },
+    "300": {
+      "verdicts": {
+        "changes_with_harness": 524,
+        "unclear": 19476
+      }
+    },
+    "1000": {
+      "verdicts": {
+        "changes_with_harness": 535,
+        "missing_scores": 7255,
+        "unclear": 12210
+      }
+    }
+  },
+  "scores, 70% of the unsolved runs in one cell fail: the gap stays": {
+    "100": {
+      "verdicts": {
+        "changes_with_harness": 8205,
+        "unclear": 11795
+      }
+    },
+    "300": {
+      "verdicts": {
+        "changes_with_harness": 18001,
+        "unclear": 1999
+      }
+    },
+    "1000": {
+      "verdicts": {
+        "changes_with_harness": 20000
+      }
     }
   },
   "updated 14 times, changed for 20% of the tasks: difference in one harness": {

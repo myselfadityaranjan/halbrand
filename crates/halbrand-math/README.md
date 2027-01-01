@@ -1,6 +1,6 @@
 # halbrand-math
 
-Logistic regression, random numbers and averages that several parts of Halbrand share.
+Logistic regression, distributions, random numbers and averages that several parts of Halbrand share.
 
 The same input gives the same output on every system, down to the last bit.
 

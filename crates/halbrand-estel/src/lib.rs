@@ -4,7 +4,6 @@
 #![warn(missing_docs, unnameable_types)]
 
 pub mod audit;
-mod beta;
 mod ceiling;
 mod enumerate;
 mod error;

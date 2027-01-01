@@ -5,6 +5,7 @@ use std::fmt;
 use halbrand_anor::text::{as_code, percent, printable};
 use halbrand_anor::RunManifest;
 use halbrand_bundle::{Contents, Reports, StoredReport};
+use halbrand_check::MIN_TASKS;
 use halbrand_estel::AuditReport;
 use halbrand_hollin::{
     markdown_lines, EvaluationReport, FitReport, Stale, StoredEvaluation, TrialRecord,
@@ -198,17 +199,22 @@ impl StudyReport {
                     .each_ref()
                     .map(|name| as_code(name))
                     .join(" vs ");
-                format!("- Harness check, {agents}: {}", pair.verdict.finding())
+                format!(
+                    "- Harness check, {agents}: {}",
+                    pair.finding(&check.found.unit)
+                )
             }));
-            lines.extend(check.found.scores.iter().map(|pair| {
-                let agents = pair
-                    .agents
-                    .each_ref()
-                    .map(|name| as_code(name))
-                    .join(" vs ");
-                let harnesses = pair.harnesses.each_ref().map(|name| as_code(name));
+            let scores = check.found.scores.iter();
+            let scores = scores.map(|s| (&s.agents, &s.harnesses, s.verdict.finding()));
+            let why = format!(
+                "Fewer than {MIN_TASKS} tasks have a score from both agents in both harnesses."
+            );
+            let too_few = check.found.too_few_scores.iter();
+            let too_few = too_few.map(|s| (&s.agents, &s.harnesses, &*why));
+            lines.extend(scores.chain(too_few).map(|(agents, harnesses, finding)| {
+                let agents = agents.each_ref().map(|name| as_code(name)).join(" vs ");
+                let harnesses = harnesses.each_ref().map(|name| as_code(name));
                 let harnesses = harnesses.join(" and ");
-                let finding = pair.verdict.finding();
                 format!("- Scores of {agents} in {harnesses}: {finding}")
             }));
             warn(&mut lines, &check.warnings);

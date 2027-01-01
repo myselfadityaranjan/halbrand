@@ -104,21 +104,24 @@ fn shown(path: &Path) -> String {
 
 fn how_to_read(reading: Reading, stop: &StopSignal) -> Result<ImportOptions> {
     let tools = reading.tools.map(|file| ToolMap::from_file(&file));
+    let usual = ImportOptions::default();
     Ok(ImportOptions {
         layout: reading.layout.unwrap_or_default(),
         tools: tools.transpose().map_err(Error::from)?.unwrap_or_default(),
+        cutoffs: reading.cutoffs.unwrap_or(usual.cutoffs),
         stop: stop.clone(),
-        ..ImportOptions::default()
+        outsiders: usual.outsiders,
     })
 }
 
 /// Fails if someone says how to read traces, and there are none.
 fn refuse_for_studies(reading: &Reading, what: &str) -> Result<()> {
-    if reading.layout.is_none() && reading.tools.is_none() {
+    if reading.layout.is_none() && reading.tools.is_none() && reading.cutoffs.is_none() {
         return Ok(());
     }
     Err(failed(format!(
-        "--layout and --tools say how to read a folder of traces, but {what}; leave them out"
+        "--layout, --tools and --cutoffs say how to read a folder of traces, but {what}; leave \
+         them out"
     )))
 }
 
@@ -166,8 +169,8 @@ fn check_folder(args: args::Check, stop: &StopSignal) -> Result {
         let unreadable = unreadable.map(|some| some.traces).sum();
         let unreadable = (unreadable > 0).then(|| {
             format!(
-                "{} cannot be read; --json says why.",
-                count(unreadable, "trace")
+                "{} failed or cannot be read; --json says why.",
+                count(unreadable, "run")
             )
         });
         let end = "Nothing was written. To keep these runs as a study, use halbrand import.";

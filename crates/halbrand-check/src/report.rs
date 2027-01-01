@@ -9,15 +9,18 @@ use halbrand_anor::text::{
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 
-use crate::check::{MIN_TASKS, NOTABLE};
+use crate::check::{MIN_TASKS, MIN_TASKS_FOR_NO, NOTABLE};
 use crate::estimate::{Estimate, ALPHA};
 
 /// Could the harness explain the difference?
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
+    /// The harness could explain the differences.
     Yes,
+    /// These runs do not settle it.
     CannotTell,
+    /// It could not.
     No,
 }
 
@@ -25,21 +28,37 @@ pub enum Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
+    /// The agents have no completed runs in the same harness. The answer is yes.
     Confounded,
+    /// They share one harness, but ran most tasks in different versions of it. The answer is yes.
     ConfoundedByVersion,
+    /// What sets them apart in one harness does not fully carry over to the other. The answer is
+    /// yes.
     DependsOnHarness,
+    /// One of them has no completed run with recorded actions.
     NoRuns,
+    /// They share only one harness.
     OneHarness,
+    /// Both ran fewer than [`MIN_TASKS`] of the same independent tasks in both harnesses.
     TooFewTasks,
+    /// What sets them apart holds in both harnesses, but different versions of these could also
+    /// explain it.
     VersionsDiffer,
+    /// A harness ran in several versions, each with too few tasks to look at on its own.
     MixedVersions,
+    /// Up to the last cutoff, the harness does not seem to matter. But many runs go on after it,
+    /// and their lengths speak against a no.
+    RunsGoOn,
+    /// The harness may matter, but these tasks do not settle it.
     Unclear,
+    /// The agents act too much alike to tell apart. The answer is no.
     NoDifference,
+    /// What sets them apart holds in both harnesses. The answer is no.
     Holds,
 }
 
 impl Verdict {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Confounded,
         Self::ConfoundedByVersion,
         Self::DependsOnHarness,
@@ -48,11 +67,13 @@ impl Verdict {
         Self::TooFewTasks,
         Self::VersionsDiffer,
         Self::MixedVersions,
+        Self::RunsGoOn,
         Self::Unclear,
         Self::NoDifference,
         Self::Holds,
     ];
 
+    /// The answer that the verdict stands for.
     pub fn answer(self) -> Answer {
         match self {
             Self::Confounded | Self::ConfoundedByVersion | Self::DependsOnHarness => Answer::Yes,
@@ -61,8 +82,10 @@ impl Verdict {
         }
     }
 
-    pub fn finding(self) -> &'static str {
-        match self {
+    /// The verdict as a sentence. `seen` says how much of each run was looked at, such as "40
+    /// steps".
+    pub fn finding(self, seen: &str) -> String {
+        let finding = match self {
             Self::Confounded => {
                 "These agents have no completed runs in the same harness, so any difference \
                  between them could come from it."
@@ -92,12 +115,20 @@ impl Verdict {
                 "These tasks ran in several versions of a harness, each with too few of them to \
                  look at on its own. If only some versions matter, these numbers may not show it."
             }
+            Self::RunsGoOn => {
+                "In their first {seen}, the harness does not seem to matter. But many runs go on \
+                 after that, and their lengths tell these agents apart in at least one harness."
+            }
             Self::Unclear => "The harness may matter, but these tasks do not settle it.",
-            Self::NoDifference => "These agents act too much alike to tell apart.",
-            Self::Holds => "What sets these agents apart holds in both harnesses.",
-        }
+            Self::NoDifference => {
+                "In their first {seen}, these agents act too much alike to tell apart."
+            },
+            Self::Holds => "What sets them apart in their first {seen} holds in both harnesses.",
+        };
+        finding.replace("{seen}", seen)
     }
 
+    /// What to do about it, or none if the answer is no.
     pub fn advice(self) -> Option<&'static str> {
         Some(match self {
             Self::Confounded => "Run them in the same harness before comparing them.",
@@ -115,6 +146,7 @@ impl Verdict {
                 "Run them in the same version of at least one harness, and record it."
             }
             Self::MixedVersions => "Run both agents on all tasks in one version of each harness.",
+            Self::RunsGoOn => "Look at more of each run, with a later cutoff in study.toml.",
             Self::Unclear => "Collect more independent tasks.",
             Self::NoDifference | Self::Holds => return None,
         })
@@ -124,25 +156,62 @@ impl Verdict {
 /// What a classifier finds out if it only sees how many actions each run had done.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LengthAlone {
+    /// For each harness, how often it is right after learning from other tasks in the same harness.
     pub within: [Estimate; 2],
+    /// For each harness, how often it is right after learning in the other one.
     pub across: [Estimate; 2],
+    /// How much lower `across` is than `within`, on average.
     pub drop: Estimate,
+}
+
+/// The whole runs of two agents, of which many go on after the last cutoff.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WholeRuns {
+    /// The mean number of actions of a run, by harness and then by agent.
+    pub mean_actions: [[f64; 2]; 2],
+    /// Nine of ten runs have at most this many actions.
+    pub nine_in_ten: u64,
+    /// What a classifier finds out from the number of actions of the whole runs.
+    pub length_alone: LengthAlone,
+}
+
+impl WholeRuns {
+    /// The same numbers if all errors were this many times as large.
+    fn with_errors(&self, times: f64) -> Self {
+        let mut found = self.clone();
+        found.length_alone.drop = self.length_alone.drop.with_error(times);
+        found
+    }
+
+    /// Whether the lengths of the whole runs agree with a no. They may hardly tell the agents apart,
+    /// or do it in both harnesses in the same way.
+    ///
+    /// Intervals for the first of these would cost half of the right answers with 100 tasks.
+    fn agree_with(&self, verdict: Verdict) -> bool {
+        let LengthAlone { within, drop, .. } = &self.length_alone;
+        within.iter().all(|w| w.value < 0.5 + NOTABLE) && drop.value < NOTABLE
+            || verdict == Verdict::Holds && drop.high < NOTABLE
+    }
 }
 
 /// Two agents in two harnesses, after a certain number of steps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AtCutoff {
+    /// How much of each run was seen, in the unit of the report.
     pub cutoff: i64,
+    /// The views that all of these runs have.
     pub views: Vec<String>,
     /// How often a classifier says correctly which run is whose, for each harness it is tested in.
     /// It learned from other tasks in the same harness, or in the other one.
     pub within: [Estimate; 2],
+    /// The same after learning in the other harness.
     pub across: [Estimate; 2],
     /// Only used to reach the verdict. It is not written down, so a report that was read has none.
     #[serde(skip)]
     pub within_mean: Option<Estimate>,
     /// How much lower `across` is than `within`, on average.
     pub drop: Estimate,
+    /// The chance of such a drop if there were none.
     pub p: f64,
     /// Whether the drop is a real one, allowing for all tests of the report.
     pub real: bool,
@@ -156,6 +225,7 @@ pub struct AtCutoff {
 /// along with it, and ignored when it is read back.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Comparison {
+    /// The two agents.
     pub agents: [String; 2],
     /// The harnesses that both agents used, two at a time.
     pub harnesses: Vec<String>,
@@ -170,12 +240,22 @@ pub struct Comparison {
     pub mixes_versions: bool,
     /// Groups of related tasks that both agents ran in both harnesses.
     pub tasks: usize,
+    /// Runs that were compared.
     pub runs: usize,
     /// More runs of each agent on these or related tasks, which nothing could be compared with.
     /// Only written down if there are any.
     #[serde(default)]
     pub runs_left_out: [usize; 2],
+    /// The numbers behind the verdict, one entry for each cutoff. Empty if nothing could be
+    /// compared.
     pub steps: Vec<AtCutoff>,
+    /// Whether enough of the runs say how long they are to know what follows after the last cutoff.
+    #[serde(default = "crate::runs::yes")]
+    pub lengths_known: bool,
+    /// None if one of the two runs goes on after the last cutoff in at most a tenth of the comparisons
+    /// of two runs, or if `lengths_known` is false.
+    pub whole_runs: Option<WholeRuns>,
+    /// Could the harness explain the difference between them?
     pub verdict: Verdict,
     /// About how many tasks both agents have to run to settle an answer that is unclear, if the
     /// harness does not matter. This counts the ones that a plan would keep for later tests, and the
@@ -218,15 +298,14 @@ impl AtCutoff {
         self.is_lost() && self.length_alone.as_ref().is_some_and(lost)
     }
 
-    /// The same numbers if all errors were this many times as large, and `limit` were the limit for
-    /// a real drop.
-    fn with_errors(&self, times: f64, limit: f64) -> Self {
+    /// The same numbers of so many tasks if all errors were this many times as large, and `limit`
+    /// were the limit for a real drop.
+    fn with_errors(&self, times: f64, tasks: usize, limit: f64) -> Self {
         let drop = self.drop.with_error(times);
         Self {
             within: self.within.map(|e| e.with_error(times)),
             within_mean: self.within_mean.map(|e| e.with_error(times)),
-            p: drop.p_above(0.0),
-            real: drop.p_above(0.0) <= limit,
+            real: drop.p_above(0.0, tasks) <= limit,
             drop,
             ..self.clone()
         }
@@ -255,7 +334,10 @@ impl Comparison {
         let limit = ALPHA / tests.max(1) as f64;
         let steps = self.steps.iter();
         let mut other = Self {
-            steps: steps.map(|s| s.with_errors(times, limit)).collect(),
+            steps: steps
+                .map(|s| s.with_errors(times, self.tasks, limit))
+                .collect(),
+            whole_runs: self.whole_runs.as_ref().map(|w| w.with_errors(times)),
             ..self.clone()
         };
         other.judge();
@@ -285,6 +367,8 @@ impl Comparison {
             Verdict::DependsOnHarness
         } else if self.mixes_versions {
             Verdict::MixedVersions
+        } else if self.tasks < MIN_TASKS_FOR_NO {
+            Verdict::Unclear
         } else if !steps.is_empty() && steps.iter().all(alike) {
             Verdict::NoDifference
         } else if steps.iter().any(|s| carries_over(s, true))
@@ -297,6 +381,12 @@ impl Comparison {
         } else {
             Verdict::Unclear
         };
+        let whole_runs = self.whole_runs.as_ref();
+        if self.verdict.answer() == Answer::No
+            && whole_runs.is_some_and(|w| !w.agree_with(self.verdict))
+        {
+            self.verdict = Verdict::RunsGoOn;
+        }
     }
 
     /// If only the version set the agents apart, runs in the same version would be a coin toss. So
@@ -312,8 +402,9 @@ impl Comparison {
         let unknown = if any_apart { 1.0 } else { 0.0 };
         let apart = self.versions_apart[harness].unwrap_or(unknown);
         let limit = ALPHA / (self.versions_apart.len() * self.steps.len()) as f64;
-        let mut steps = self.steps.iter();
-        apart == 0.0 || steps.any(|s| s.within[harness].p_above(0.5 + apart / 2.0) <= limit)
+        let by_versions = 0.5 + apart / 2.0;
+        let is_more = |s: &AtCutoff| s.within[harness].p_above(by_versions, self.tasks) <= limit;
+        apart == 0.0 || self.steps.iter().any(is_more)
     }
 
     /// What is known about the versions in each harness.
@@ -348,7 +439,12 @@ impl Comparison {
         let enough = match self.verdict {
             Verdict::TooFewTasks => self.tasks * study >= MIN_TASKS * seen,
             Verdict::Unclear => {
-                let settled = self.with_errors(with_all, tests).verdict.answer();
+                let with_all_tasks = Self {
+                    tasks: self.tasks * study / seen,
+                    ..self.clone()
+                };
+                let settled = with_all_tasks.with_errors(with_all, tests);
+                let settled = settled.verdict.answer();
                 settled != Answer::CannotTell && too_wide(widest * with_all) <= 1.0
             }
             _ => return,
@@ -361,9 +457,14 @@ impl Comparison {
         }
     }
 
-    /// What to do about the finding.
-    pub fn advice(&self) -> Option<&'static str> {
-        match (self.verdict, self.enough_with_held_back) {
+    /// What was found, where `unit` is what the cutoffs count.
+    pub fn finding(&self, unit: &str) -> String {
+        self.verdict.finding(&seen_of_all(&[self], unit))
+    }
+
+    /// What to do about the finding, where `unit` is what the cutoffs count.
+    pub fn advice(&self, unit: &str) -> Option<String> {
+        let advice = match (self.verdict, self.enough_with_held_back) {
             (Verdict::TooFewTasks, true) => Some(
                 "Run both agents on more independent tasks in both harnesses. With the ones that \
                  are kept for later tests, there would be enough to check, but a NO nearly \
@@ -374,31 +475,66 @@ impl Comparison {
                  study again and check it before `halbrand plan`.",
             ),
             (verdict, false) => verdict.advice(),
-        }
+        }?;
+        Some(match self.later_cutoff().filter(|_| unit == "steps") {
+            Some(later) => {
+                let cutoffs = self.steps.iter().map(|s| s.cutoff).chain([later]);
+                let cutoffs: Vec<String> = cutoffs.map(|c| c.to_string()).collect();
+                format!(
+                    "{advice} Write `cutoffs_steps = [{}]` there, or read the traces with \
+                     `--cutoffs {}`.",
+                    cutoffs.join(", "),
+                    cutoffs.join(",")
+                )
+            }
+            None => advice.to_owned(),
+        })
+    }
+
+    /// Where nearly all runs have ended, if that would help to settle the answer.
+    fn later_cutoff(&self) -> Option<i64> {
+        let whole = self.whole_runs.as_ref();
+        let whole = whole.filter(|_| self.verdict == Verdict::RunsGoOn)?;
+        let nearly_all = i64::try_from(whole.nine_in_ten).ok()?;
+        // A step can hold several actions or none, so the number of actions is only a hint.
+        Some((nearly_all.max(2 * self.steps.last()?.cutoff) + 9) / 10 * 10)
     }
 }
 
-impl Serialize for Comparison {
+/// As much of a run as all of these comparisons looked at, such as "40 steps".
+fn seen_of_all(rows: &[&Comparison], unit: &str) -> String {
+    let last = rows.iter().filter_map(|row| row.steps.last());
+    let least = last.map(|s| s.cutoff).min();
+    format!("{} {unit}", least.unwrap_or_default())
+}
+
+/// A comparison and what its cutoffs count, which its finding names.
+struct InUnit<'a>(&'a Comparison, &'a str);
+
+impl Serialize for InUnit<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let some_left_out = self.runs_left_out != [0, 0];
-        let fields = 13 + usize::from(some_left_out);
+        let Self(found, unit) = self;
+        let some_left_out = found.runs_left_out != [0, 0];
+        let fields = 15 + usize::from(some_left_out);
         let mut out = serializer.serialize_struct("Comparison", fields)?;
-        out.serialize_field("agents", &self.agents)?;
-        out.serialize_field("harnesses", &self.harnesses)?;
-        out.serialize_field("ran_in", &self.ran_in)?;
-        out.serialize_field("versions_apart", &self.versions_apart)?;
-        out.serialize_field("answer", &self.verdict.answer())?;
-        out.serialize_field("verdict", &self.verdict)?;
-        out.serialize_field("finding", self.verdict.finding())?;
-        out.serialize_field("advice", &self.advice())?;
-        out.serialize_field("tasks", &self.tasks)?;
-        out.serialize_field("tasks_needed", &self.tasks_needed)?;
-        out.serialize_field("enough_with_held_back", &self.enough_with_held_back)?;
-        out.serialize_field("runs", &self.runs)?;
+        out.serialize_field("agents", &found.agents)?;
+        out.serialize_field("harnesses", &found.harnesses)?;
+        out.serialize_field("ran_in", &found.ran_in)?;
+        out.serialize_field("versions_apart", &found.versions_apart)?;
+        out.serialize_field("answer", &found.verdict.answer())?;
+        out.serialize_field("verdict", &found.verdict)?;
+        out.serialize_field("finding", &found.finding(unit))?;
+        out.serialize_field("advice", &found.advice(unit))?;
+        out.serialize_field("tasks", &found.tasks)?;
+        out.serialize_field("tasks_needed", &found.tasks_needed)?;
+        out.serialize_field("enough_with_held_back", &found.enough_with_held_back)?;
+        out.serialize_field("runs", &found.runs)?;
         if some_left_out {
-            out.serialize_field("runs_left_out", &self.runs_left_out)?;
+            out.serialize_field("runs_left_out", &found.runs_left_out)?;
         }
-        out.serialize_field("steps", &self.steps)?;
+        out.serialize_field("steps", &found.steps)?;
+        out.serialize_field("lengths_known", &found.lengths_known)?;
+        out.serialize_field("whole_runs", &found.whole_runs)?;
         out.end()
     }
 }
@@ -406,32 +542,54 @@ impl Serialize for Comparison {
 /// How often one agent's runs of the same task in two harnesses can be told apart.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HarnessEffect {
+    /// The agent.
     pub agent: String,
+    /// The two harnesses.
     pub harnesses: [String; 2],
+    /// Tasks that it ran in both.
     pub tasks: usize,
+    /// How much of each run was seen, in the unit of the report.
     pub cutoffs: Vec<i64>,
+    /// For each cutoff, how often a classifier says correctly which run is from which harness.
     pub told_apart: Vec<Estimate>,
 }
 
+/// Does the gap between the scores of two agents depend on the harness?
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScoreVerdict {
+    /// The gap changes with the harness. The answer is yes.
     ChangesWithHarness,
+    /// These tasks do not settle it.
     Unclear,
+    /// The scores of an agent in a harness are so small beside the others that they could have
+    /// another unit.
+    UnitsDiffer,
+    /// The gap is about the same only as long as runs without a score are left out.
+    MissingScores,
+    /// The gap is about the same in both harnesses. The answer is no.
     Holds,
 }
 
 impl ScoreVerdict {
-    const ALL: [Self; 3] = [Self::ChangesWithHarness, Self::Unclear, Self::Holds];
+    const ALL: [Self; 5] = [
+        Self::ChangesWithHarness,
+        Self::Unclear,
+        Self::UnitsDiffer,
+        Self::MissingScores,
+        Self::Holds,
+    ];
 
+    /// The answer that the verdict stands for.
     pub fn answer(self) -> Answer {
         match self {
             Self::ChangesWithHarness => Answer::Yes,
-            Self::Unclear => Answer::CannotTell,
+            Self::Unclear | Self::UnitsDiffer | Self::MissingScores => Answer::CannotTell,
             Self::Holds => Answer::No,
         }
     }
 
+    /// The verdict as a sentence.
     pub fn finding(self) -> &'static str {
         match self {
             Self::ChangesWithHarness => {
@@ -439,6 +597,14 @@ impl ScoreVerdict {
             }
             Self::Unclear => {
                 "The gap between their scores may change, but these tasks do not settle it."
+            }
+            Self::UnitsDiffer => {
+                "Some of these scores are so much smaller than the others that they may not have \
+                 the same unit."
+            }
+            Self::MissingScores => {
+                "The gap between their scores may be the same only because runs without a score are \
+                 left out."
             }
             Self::Holds => "The gap between their scores is about the same in both harnesses.",
         }
@@ -448,8 +614,11 @@ impl ScoreVerdict {
 /// The scores of two agents on the same tasks in two harnesses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScoreComparison {
+    /// The two agents.
     pub agents: [String; 2],
+    /// The two harnesses.
     pub harnesses: [String; 2],
+    /// Tasks that both agents ran in both harnesses with a score.
     pub tasks: usize,
     /// The mean score, by harness and then by agent.
     pub means: [[Estimate; 2]; 2],
@@ -457,23 +626,103 @@ pub struct ScoreComparison {
     pub gaps: [Estimate; 2],
     /// The first gap minus the second.
     pub change: Estimate,
+    /// The lowest and the highest that the change could be if every run that failed, has no score or
+    /// is missing had the lowest or the highest score of these agents in these harnesses.
+    pub change_with_lost_runs: [Estimate; 2],
+    /// How far the scores of these agents in these harnesses are apart. A few that lie far from the
+    /// others do not count.
+    pub range: f64,
+    /// How large the scores are, by harness and then by agent: nine of ten of those that are not 0
+    /// are at most this far from it. 0 if there are none.
+    pub sizes: [[f64; 2]; 2],
+    /// The chance of such a change if there were none.
     pub p: f64,
+    /// Does the gap depend on the harness?
     pub verdict: ScoreVerdict,
 }
 
 impl ScoreComparison {
-    /// `real` says whether chance does not explain the change, and `scale` how far apart two
-    /// scores can be. If this mixes small versions of a harness, one of them may change the gap.
-    pub(crate) fn judge(&mut self, real: bool, scale: f64, mixes_versions: bool) {
-        let limit = NOTABLE * scale;
+    /// `real` says whether chance does not explain the change. If this mixes small versions of a
+    /// harness, one of them may change the gap.
+    pub(crate) fn judge(&mut self, real: bool, mixes_versions: bool) {
         self.verdict = if real {
             ScoreVerdict::ChangesWithHarness
-        } else if !mixes_versions && -limit < self.change.low && self.change.high < limit {
-            ScoreVerdict::Holds
-        } else {
+        } else if self.much_smaller().next().is_some() {
+            ScoreVerdict::UnitsDiffer
+        } else if !self.is_small(self.change) || self.tasks < MIN_TASKS_FOR_NO || mixes_versions {
             ScoreVerdict::Unclear
+        } else if !self.change_with_lost_runs.iter().all(|c| self.is_small(*c)) {
+            ScoreVerdict::MissingScores
+        } else {
+            ScoreVerdict::Holds
         };
     }
+
+    /// Whether a change is surely less than a tenth of the range of the scores.
+    fn is_small(&self, change: Estimate) -> bool {
+        let limit = NOTABLE * self.range;
+        -limit < change.low && change.high < limit
+    }
+
+    /// Each agent and harness with scores that are nearly all less than a tenth of the range. That is
+    /// how scores in another unit look, and even if they doubled, the change would count as small.
+    fn much_smaller(&self) -> impl Iterator<Item = [&str; 2]> {
+        let cells = [[0, 0], [0, 1], [1, 0], [1, 1]].into_iter();
+        let is_small = |[h, a]: &[usize; 2]| {
+            let size = self.sizes[*h][*a];
+            size > 0.0 && size <= NOTABLE * self.range
+        };
+        let small = cells.filter(is_small);
+        small.map(|[h, a]| [&*self.agents[a], &*self.harnesses[h]])
+    }
+}
+
+/// Two agents in two harnesses, or in two versions of one, whose scores were not compared, although
+/// some of these runs have one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TooFewScores {
+    /// The two agents.
+    pub agents: [String; 2],
+    /// The two harnesses, or the harness with each of the two versions.
+    pub harnesses: [String; 2],
+    /// Tasks on which both agents have a score in both harnesses.
+    pub tasks: usize,
+}
+
+/// Runs of an agent in a harness that say less than its others, or nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LostRuns {
+    /// The agent.
+    pub agent: String,
+    /// The harness that it ran in.
+    pub harness: String,
+    /// All recorded runs of the agent in the harness, with the failed ones.
+    pub runs: usize,
+    /// How many of them failed or are incomplete, so that their actions do not count.
+    pub failed: usize,
+    /// How many of them are completed and have no score, although another run of the task has one.
+    pub unscored: usize,
+    /// How many are missing: the agent ran the same tasks more often in another harness or version,
+    /// and another agent did in this one.
+    pub missing: usize,
+}
+
+impl LostRuns {
+    /// How many runs say less than they should. An entry of a report has at least one.
+    pub fn lost(&self) -> usize {
+        self.failed + self.unscored + self.missing
+    }
+}
+
+/// A score that lies so far from the others that it alone could decide an answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutlyingScore {
+    /// The agent.
+    pub agent: String,
+    /// The harness that it ran in.
+    pub harness: String,
+    /// The score.
+    pub score: f64,
 }
 
 /// The versions each agent ran in. `None` stands for runs that do not say.
@@ -483,7 +732,9 @@ type Versions = BTreeMap<String, BTreeSet<Option<String>>>;
 /// the same versions of the harnesses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotCompared {
+    /// The two agents.
     pub agents: [String; 2],
+    /// The harnesses that they share.
     pub harnesses: Vec<String>,
     /// How many runs there are in each version.
     pub runs: BTreeMap<String, usize>,
@@ -492,16 +743,33 @@ pub struct NotCompared {
 /// Everything that a check found. Its text form is what `halbrand check` prints.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Report {
+    /// Each pair of agents, by how they act.
     pub comparisons: Vec<Comparison>,
+    /// Each pair of agents, by their scores. Empty if the runs have none.
     pub scores: Vec<ScoreComparison>,
+    /// How different the runs of one agent are in two harnesses. Empty if no agent ran enough tasks
+    /// in two.
     pub harness_effects: Vec<HarnessEffect>,
     /// The versions each agent ran in, by harness. `None` stands for runs that do not say.
     pub versions: BTreeMap<String, Versions>,
+    /// Runs of two agents on the same tasks that are in no comparison, because of their versions.
     pub not_compared: Vec<NotCompared>,
     /// How many tests the answers allow for.
     pub tests: usize,
     /// Completed runs that were left out because they have no recorded actions.
     pub without_actions: usize,
+    /// The most common reason for that, unless it is that nothing was recorded.
+    #[serde(default)]
+    pub why_without_actions: Option<String>,
+    /// Where runs failed, have no score or are missing. Those with the most come first.
+    #[serde(default)]
+    pub lost_runs: Vec<LostRuns>,
+    /// Scores that lie far outside the others, from the farthest on.
+    #[serde(default)]
+    pub outlying_scores: Vec<OutlyingScore>,
+    /// Where fewer than [`MIN_TASKS`] have all scores that a comparison takes.
+    #[serde(default)]
+    pub too_few_scores: Vec<TooFewScores>,
     /// What the cutoffs count, such as "steps".
     #[serde(rename = "cutoff_unit")]
     pub unit: String,
@@ -519,21 +787,108 @@ impl Report {
     pub fn answer(&self) -> Answer {
         let behaviour = self.comparisons.iter().map(|c| c.verdict.answer());
         let scores = self.scores.iter().map(|s| s.verdict.answer());
-        behaviour.chain(scores).min().unwrap_or(Answer::CannotTell)
+        let not_compared = self.too_few_scores.iter().map(|_| Answer::CannotTell);
+        let all = behaviour.chain(scores).chain(not_compared);
+        all.min().unwrap_or(Answer::CannotTell)
     }
+
+    /// What is missing from the runs or odd about them, and what that can do to the answers.
+    pub fn warnings(&self) -> Vec<String> {
+        let lost = |of: fn(&LostRuns) -> [usize; 2]| {
+            let some = self.lost_runs.iter().map(|lost| (lost, of(lost)));
+            let some = some.filter(|(_, [lost, _])| *lost > 0);
+            let some = some.map(|(LostRuns { agent, harness, .. }, [lost, all])| {
+                format!("{lost} of {all} of {agent} in {harness}")
+            });
+            list_some_if_any(some)
+        };
+        let failed = lost(|f| [f.failed, f.runs]).map(|failed| {
+            format!(
+                "Failed and incomplete runs are left out, except for known scores: {failed}. If the \
+                 agent or the harness made them fail, the answers may be wrong."
+            )
+        });
+        let unscored = lost(|f| [f.unscored, f.runs]).map(|unscored| {
+            format!(
+                "Some completed runs have no usable score, although other runs of the same task have \
+                 one: {unscored}. If that has to do with how good they were, the answers about scores \
+                 may be wrong."
+            )
+        });
+        let missing = lost(|f| [f.missing, f.runs + f.missing]).map(|missing| {
+            format!(
+                "Some runs are missing: {missing}. The agent ran the same tasks more often in another \
+                 harness or version, and another agent did in this one. If that has to do with how \
+                 good the runs were, the answers may be wrong."
+            )
+        });
+        let outlying = self.outlying_scores.iter();
+        let outlying = outlying.map(|s| format!("{} of {} in {}", s.score, s.agent, s.harness));
+        let outlying = list_some_if_any(outlying).map(|outlying| {
+            format!(
+                "Some scores lie far outside the others: {outlying}. Make sure that they are right, \
+                 because a single one can decide an answer."
+            )
+        });
+        let much_smaller = self.scores.iter().flat_map(|s| s.much_smaller());
+        let much_smaller: BTreeSet<[&str; 2]> = much_smaller.collect();
+        let much_smaller = much_smaller.iter();
+        let much_smaller = much_smaller.map(|[agent, harness]| format!("{agent} in {harness}"));
+        let much_smaller = list_some_if_any(much_smaller).map(|much_smaller| {
+            format!(
+                "Some scores are much smaller than those they are compared with: nearly all of \
+                 {much_smaller}. Make sure that all scores have the same unit, such as 0.7 or 70%, \
+                 but not both."
+            )
+        });
+        [
+            failed,
+            unscored,
+            missing,
+            outlying,
+            much_smaller,
+            self.unknown_lengths(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// Which comparisons say nothing about the runs after the last cutoff.
+    fn unknown_lengths(&self) -> Option<String> {
+        let unknown = self.comparisons.iter().filter(|c| !c.lengths_known);
+        let rows: Vec<&Comparison> = unknown.collect();
+        let names = rows.iter().map(|c| name(&c.agents, &c.harnesses));
+        let which = list_some_if_any(names)?;
+        let seen = seen_of_all(&rows, &self.unit);
+        Some(format!(
+            "Many runs do not say how long they were, so nothing is known about what they did after \
+             {seen}: {which}."
+        ))
+    }
+}
+
+fn list_some_if_any(items: impl Iterator<Item = String>) -> Option<String> {
+    let items: Vec<String> = items.collect();
+    (!items.is_empty()).then(|| list_some(&items, MOST_ROWS))
 }
 
 impl Serialize for Report {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut out = serializer.serialize_struct("Report", 12)?;
+        let comparisons = self.comparisons.iter().map(|c| InUnit(c, &self.unit));
+        let mut out = serializer.serialize_struct("Report", 16)?;
         out.serialize_field("answer", &self.answer())?;
-        out.serialize_field("comparisons", &self.comparisons)?;
+        out.serialize_field("comparisons", &comparisons.collect::<Vec<_>>())?;
         out.serialize_field("scores", &self.scores)?;
         out.serialize_field("harness_effects", &self.harness_effects)?;
         out.serialize_field("versions", &self.versions)?;
         out.serialize_field("not_compared", &self.not_compared)?;
         out.serialize_field("tests", &self.tests)?;
         out.serialize_field("without_actions", &self.without_actions)?;
+        out.serialize_field("why_without_actions", &self.why_without_actions)?;
+        out.serialize_field("lost_runs", &self.lost_runs)?;
+        out.serialize_field("outlying_scores", &self.outlying_scores)?;
+        out.serialize_field("too_few_scores", &self.too_few_scores)?;
         out.serialize_field("cutoff_unit", &self.unit)?;
         out.serialize_field("tasks", &self.tasks)?;
         out.serialize_field("tasks_held_back", &self.tasks_held_back)?;
@@ -699,10 +1054,11 @@ impl Report {
             }
             rows.sort_by(|a, b| largest_drop(b).total_cmp(&largest_drop(a)));
             let advice = self.advice(&rows);
-            let mut heading = heading(verdict.answer(), verdict.finding());
+            let finding = verdict.finding(&seen_of_all(&rows, &self.unit));
+            let mut heading = heading(verdict.answer(), &finding);
             if verdict.answer() == Answer::No && !all_fine {
                 let names = rows.iter().map(|c| name(&c.agents, &c.harnesses));
-                heading = fine(width, &names.collect::<Vec<_>>(), verdict.finding());
+                heading = all_of(verdict.answer(), width, names, &finding);
                 rows.clear();
             }
             sections.push(Section {
@@ -718,7 +1074,8 @@ impl Report {
     fn advice(&self, rows: &[&Comparison]) -> Option<String> {
         let open = || rows.iter().filter(|row| !row.enough_with_held_back);
         let what = self.counted_as(2);
-        let advice = open().next().unwrap_or(&rows[0]).advice()?;
+        let longest = open().max_by_key(|row| row.later_cutoff());
+        let advice = longest.unwrap_or(&rows[0]).advice(&self.unit)?;
         let advice = advice.replace("independent tasks", what);
         let Some(needed) = open().filter_map(|row| row.tasks_needed).max() else {
             return Some(advice);
@@ -781,6 +1138,14 @@ impl Report {
                     any_alike = true;
                 }
             }
+            if let (Verdict::RunsGoOn, Some(whole)) = (row.verdict, &row.whole_runs) {
+                let means = row.harnesses.iter().zip(whole.mean_actions);
+                let means = means.map(|(h, [a, b])| format!("{a:.0} vs {b:.0} in {h}"));
+                let means = means.collect::<Vec<_>>().join(" and ");
+                said.push(format!(
+                    "The mean number of actions of a whole run is {means}."
+                ));
+            }
             if row.verdict == Verdict::VersionsDiffer {
                 said.extend(row.versions().map(|text| text + "."));
             }
@@ -833,9 +1198,22 @@ impl Report {
 
     fn score_gaps(&self, width: usize) -> Vec<Section<'_>> {
         let is_fine = |s: &ScoreComparison| s.verdict.answer() == Answer::No;
-        let all_fine = self.scores.iter().all(is_fine);
+        let all_fine = self.scores.iter().all(is_fine) && self.too_few_scores.is_empty();
         let mut sections = Vec::new();
         for verdict in ScoreVerdict::ALL {
+            if verdict == ScoreVerdict::Holds && !self.too_few_scores.is_empty() {
+                let names = self.too_few_scores.iter();
+                let names = names.map(|s| name(&s.agents, &s.harnesses));
+                let why = format!(
+                    "Fewer than {MIN_TASKS} {} have a score from both agents in both harnesses.",
+                    self.counted_as(2)
+                );
+                sections.push(Section {
+                    heading: all_of(Answer::CannotTell, width, names, &why),
+                    about: About::Scores(Vec::new()),
+                    advice: None,
+                });
+            }
             let rows = self.scores.iter().filter(|s| s.verdict == verdict);
             let mut rows: Vec<&ScoreComparison> = rows.collect();
             if rows.is_empty() {
@@ -846,17 +1224,18 @@ impl Report {
             let mut heading = heading(verdict.answer(), verdict.finding());
             if verdict.answer() == Answer::No && !all_fine {
                 let names = rows.iter().map(|s| name(&s.agents, &s.harnesses));
-                heading = fine(width, &names.collect::<Vec<_>>(), verdict.finding());
+                heading = all_of(verdict.answer(), width, names, verdict.finding());
                 rows.clear();
-            }
-            if sections.is_empty() {
-                heading.insert_str(0, "And the differences between their scores?\n\n");
             }
             sections.push(Section {
                 heading,
                 about: About::Scores(rows),
                 advice: None,
             });
+        }
+        if let Some(first) = sections.first_mut() {
+            let question = "And the differences between their scores?\n\n";
+            first.heading.insert_str(0, question);
         }
         sections
     }
@@ -931,21 +1310,23 @@ impl Report {
     fn notes(&self, width: usize) -> Vec<String> {
         let is_counted = width == 0;
         let mut notes = Vec::new();
-        let has_rates = self.comparisons.iter().any(|c| !c.steps.is_empty());
-        if has_rates {
+        let last_cutoffs = self.comparisons.iter().filter_map(|c| c.steps.last());
+        let last_cutoffs = last_cutoffs.map(|s| s.cutoff);
+        let has_rates = last_cutoffs.clone().next().is_some();
+        if let Some(last) = last_cutoffs.max() {
+            let seen = format!("{last} {}", self.unit);
             let note = match width < LONG_LIST {
-                true => {
+                true => format!(
                     "Within and across: how often a classifier knows which run is whose, if it \
-                     learned in the same harness (within) or in the other (across). 50% is a coin \
-                     toss."
-                        .to_owned()
-                }
+                     learned in the same harness (within) or in the other (across). It sees the \
+                     first {seen}. 50% is a coin toss."
+                ),
                 false => format!(
                     "Within and across: how often a classifier says correctly which of two runs of \
                      a task is whose, if it learned from other tasks in the same harness (within) \
                      or in the other (across). 50% is a coin toss. Below 50%, it swaps the \
-                     two. It sees only the type, order and number of actions. Each number is a \
-                     mean; {IN_JSON} has it for each harness."
+                     two. It sees only the type, order and number of the actions in the first \
+                     {seen}. Each number is a mean; {IN_JSON} has it for each harness."
                 ),
             };
             notes.push(note);
@@ -988,12 +1369,15 @@ impl Report {
                 "{kept} more {what} are kept for later tests and were not looked at."
             )),
         }
+        let why = self.why_without_actions.as_ref();
+        let why = why.map_or(String::new(), |why| format!(" Most often, {why}."));
         match self.without_actions {
             0 => {}
-            1 => notes
-                .push("1 completed run has no usable record of actions and was left out.".into()),
+            1 => notes.push(format!(
+                "1 completed run has no usable record of actions and was left out.{why}"
+            )),
             n => notes.push(format!(
-                "{n} completed runs have no usable record of actions and were left out."
+                "{n} completed runs have no usable record of actions and were left out.{why}"
             )),
         }
         notes.extend(self.runs_left_out(is_counted));
@@ -1140,19 +1524,29 @@ impl fmt::Display for NotCompared {
     }
 }
 
-fn heading(answer: Answer, finding: &str) -> String {
-    let answer = match answer {
-        Answer::Yes => "YES",
-        Answer::CannotTell => "CAN'T TELL",
-        Answer::No => "NO",
-    };
-    wrap(&format!("{answer}. {finding}"))
+impl Answer {
+    fn in_text(self) -> &'static str {
+        match self {
+            Self::Yes => "YES",
+            Self::CannotTell => "CAN'T TELL",
+            Self::No => "NO",
+        }
+    }
 }
 
-/// What needs nothing done is only counted, if something else does.
-fn fine(width: usize, comparisons: &[String], finding: &str) -> String {
-    let which = with_examples_in(width, comparisons, "comparison");
-    wrap(&format!("NO for {which}. {finding}"))
+fn heading(answer: Answer, finding: &str) -> String {
+    wrap(&format!("{}. {finding}", answer.in_text()))
+}
+
+/// The same with the names of the comparisons, where no table shows them.
+fn all_of(
+    answer: Answer,
+    width: usize,
+    comparisons: impl Iterator<Item = String>,
+    finding: &str,
+) -> String {
+    let which = with_examples_in(width, &Vec::from_iter(comparisons), "comparison");
+    wrap(&format!("{} for {which}. {finding}", answer.in_text()))
 }
 
 fn name(agents: &[String; 2], harnesses: &[String]) -> String {
@@ -1219,6 +1613,8 @@ mod tests {
             runs: 400,
             runs_left_out: [0, 0],
             steps,
+            lengths_known: true,
+            whole_runs: None,
             verdict: Verdict::Unclear,
             tasks_needed: None,
             enough_with_held_back: false,
@@ -1328,6 +1724,10 @@ mod tests {
         // 3.3 errors are enough for a single test, but not for one of a thousand.
         assert!(is_clear(at(clear, (0.2, 0.08), true), 1));
         assert!(!is_clear(at(clear, (0.2, 0.08), true), 1000));
+        // Agents that are alike could be told apart 58% or 61% of the time.
+        let alike = |half| at([(0.52, half); 2], (0.0, 0.05), false);
+        assert!(is_clear(alike(0.04), 1));
+        assert!(!is_clear(alike(0.06), 1));
         // The advice on more tasks needs the best error there is.
         assert!(!is_clear(at(clear, (0.0, 0.9), false), 1));
         // The answer is a clear yes, but whether the second step holds is not clear.
@@ -1349,9 +1749,9 @@ mod tests {
             judged(steps, ran).verdict
         };
         let (none, all) = (Some(0.0), Some(1.0));
-        assert_eq!(verdict(2, MIN_TASKS, &[none, none]), Verdict::Holds);
-        let too_few = verdict(2, MIN_TASKS - 1, &[none, none]);
-        assert_eq!(too_few, Verdict::TooFewTasks);
+        let of = |tasks| verdict(2, tasks, &[none, none]);
+        assert_eq!(of(MIN_TASKS - 1), Verdict::TooFewTasks);
+        assert_eq!(of(MIN_TASKS), Verdict::Unclear);
         assert_eq!(verdict(2, 100, &[all, none]), Verdict::Holds);
         assert_eq!(verdict(2, 100, &[all, all]), Verdict::VersionsDiffer);
         assert_eq!(verdict(1, 100, &[None]), Verdict::OneHarness);
@@ -1365,6 +1765,143 @@ mod tests {
             c.ran_in[1].clear();
         });
         assert_eq!(absent.verdict, Verdict::NoRuns);
+    }
+
+    #[test]
+    fn a_no_takes_thirty_tasks_however_clear_the_numbers_are() {
+        let holds = || at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false);
+        let alike = || at([(0.3, 0.05), (0.3, 0.05)], (0.0, 0.05), false);
+        let drops = || at([(0.9, 0.05), (0.8, 0.05)], (0.3, 0.05), true);
+        let verdict = |step, tasks| judged(vec![step], |c| c.tasks = tasks).verdict;
+        assert_eq!(
+            [29, 30].map(|n| verdict(holds(), n)),
+            [Verdict::Unclear, Verdict::Holds]
+        );
+        assert_eq!(
+            [29, 30].map(|n| verdict(alike(), n)),
+            [Verdict::Unclear, Verdict::NoDifference]
+        );
+        assert_eq!(verdict(drops(), 10), Verdict::DependsOnHarness);
+        let scores = |tasks| {
+            let mut found = ScoreComparison {
+                tasks,
+                change: Estimate::new(0.0, 0.01),
+                change_with_lost_runs: [Estimate::new(0.0, 0.01); 2],
+                ..score(ScoreVerdict::Unclear)
+            };
+            found.judge(false, false);
+            found.verdict
+        };
+        assert_eq!(
+            [29, 30].map(scores),
+            [ScoreVerdict::Unclear, ScoreVerdict::Holds]
+        );
+        // The tasks that are kept for later tests count for what they could settle.
+        let mut few = judged(vec![holds()], |c| c.tasks = 20);
+        few.count_tasks_needed(20, 20, 9, 1);
+        assert!(!few.enough_with_held_back);
+        few.count_tasks_needed(20, 20, 10, 1);
+        assert!(few.enough_with_held_back);
+    }
+
+    /// Runs of which many go on after the last cutoff. Their lengths tell the agents apart this
+    /// often in each harness, and `drop` of that is lost in the other one.
+    fn going_on(within: [f64; 2], drop: (f64, f64)) -> Option<WholeRuns> {
+        let AtCutoff {
+            within,
+            across,
+            drop,
+            ..
+        } = at(within.map(|value| (value, 0.05)), drop, false);
+        Some(WholeRuns {
+            mean_actions: [[62.4, 118.0], [60.0, 61.0]],
+            nine_in_ten: 113,
+            length_alone: LengthAlone {
+                within,
+                across,
+                drop,
+            },
+        })
+    }
+
+    #[test]
+    fn a_no_has_to_hold_for_the_whole_runs_too() {
+        let holds = || at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.05), false);
+        let alike = || at([(0.5, 0.05), (0.5, 0.05)], (0.0, 0.05), false);
+        let verdict = |step, runs: Option<WholeRuns>| {
+            judged(vec![step], |c| c.whole_runs = runs.clone()).verdict
+        };
+        let hardly = || going_on([0.59, 0.59], (0.0, 0.2));
+        assert_eq!(verdict(alike(), hardly()), Verdict::NoDifference);
+        assert_eq!(verdict(holds(), hardly()), Verdict::Holds);
+        // The one is longer than the other, and that is the same in both harnesses.
+        let longer = || going_on([0.7, 0.7], (0.0, 0.09));
+        assert_eq!(verdict(alike(), longer()), Verdict::RunsGoOn);
+        assert_eq!(verdict(holds(), longer()), Verdict::Holds);
+        // It is longer in one harness only, or that is not settled, or a few runs of the one are
+        // longer in one harness and a few of the other in the other.
+        for runs in [
+            going_on([0.61, 0.5], (0.05, 0.06)),
+            going_on([0.59, 0.59], (0.1, 0.05)),
+            going_on([0.5, 0.9], (0.4, 0.05)),
+        ] {
+            assert_eq!(verdict(alike(), runs.clone()), Verdict::RunsGoOn);
+            assert_eq!(verdict(holds(), runs.clone()), Verdict::RunsGoOn);
+            // It is no reason for a yes, and none against one.
+            let unclear = at([(0.9, 0.05), (0.8, 0.05)], (0.0, 0.15), false);
+            assert_eq!(verdict(unclear, runs.clone()), Verdict::Unclear);
+            let lost = at([(0.9, 0.05), (0.8, 0.05)], (0.3, 0.05), true);
+            assert_eq!(verdict(lost, runs), Verdict::DependsOnHarness);
+        }
+        // More resamples could settle whether it is the same in both harnesses.
+        let is_clear =
+            |runs| judged(vec![holds()], |c| c.whole_runs = going_on([0.7; 2], runs)).is_clear(1);
+        assert!(is_clear((0.0, 0.05)) && !is_clear((0.0, 0.09)));
+    }
+
+    #[test]
+    fn a_no_about_several_comparisons_covers_the_steps_that_all_of_them_saw() {
+        let up_to = |cutoff| {
+            let alike = at([(0.5, 0.05), (0.5, 0.05)], (0.0, 0.05), false);
+            judged(vec![AtCutoff { cutoff, ..alike }], |_| ())
+        };
+        for cutoffs in [[40, 20], [20, 40]] {
+            let text = report(cutoffs.map(up_to).into()).to_string();
+            assert!(
+                text.contains("NO. In their first 20 steps, these agents"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn runs_that_go_on_need_a_later_cutoff() {
+        let alike = || at([(0.5, 0.05), (0.5, 0.05)], (0.0, 0.05), false);
+        let found = |cutoff, most| {
+            judged(vec![alike(), AtCutoff { cutoff, ..alike() }], |c| {
+                c.whole_runs = going_on([0.9, 0.5], (0.0, 0.05));
+                c.whole_runs.as_mut().unwrap().nine_in_ten = most;
+            })
+        };
+        let text = report(vec![found(40, 113)]).to_string();
+        for said in [
+            "CAN'T TELL. In their first 40 steps, the harness does not seem to matter. But many runs",
+            "A vs B: The mean number of actions of a whole run is 62 vs 118 in X and 60 vs 61 in Y.",
+            "`cutoffs_steps = [5, 40, 120]`",
+            "`--cutoffs 5,40,120`.",
+        ] {
+            assert!(text.split_whitespace().collect::<Vec<_>>().join(" ").contains(said), "{text}");
+        }
+        // With several events in a step or none, their number does not say how many steps there are.
+        assert!(found(40, 45).advice("steps").unwrap().contains(" 80]`"));
+        assert!(found(40, 120).advice("steps").unwrap().contains(" 120]`"));
+        assert_eq!(
+            found(5000, 113).advice("ms").unwrap(),
+            "Look at more of each run, with a later cutoff in study.toml."
+        );
+        // One advice for several comparisons reaches the end of the longest runs.
+        let both = report(vec![found(40, 90), found(40, 200), found(40, 100)]);
+        assert!(both.to_string().contains("--cutoffs 5,40,200"), "{both}");
     }
 
     #[test]
@@ -1384,7 +1921,7 @@ mod tests {
         // With more numbers to look at, one of them is more often high by chance: 2.73 errors.
         let four = |versions_apart| of(4, versions_apart);
         assert_eq!(four([Some(0.68), Some(1.0)]), Verdict::VersionsDiffer);
-        assert_eq!(four([Some(0.67), Some(1.0)]), Verdict::VersionsDiffer);
+        assert_eq!(four([Some(0.665), Some(1.0)]), Verdict::VersionsDiffer);
         assert_eq!(four([Some(0.66), Some(1.0)]), Verdict::Holds);
         // Versions that are the same explain nothing, however small the difference is.
         assert_eq!(four([Some(0.0), Some(1.0)]), Verdict::Holds);
@@ -1452,6 +1989,10 @@ mod tests {
             not_compared: vec![],
             tests: 1,
             without_actions: 0,
+            why_without_actions: None,
+            lost_runs: Vec::new(),
+            outlying_scores: Vec::new(),
+            too_few_scores: Vec::new(),
             unit: "steps".into(),
             tasks: 100,
             tasks_held_back: 0,
@@ -1483,6 +2024,9 @@ mod tests {
                 high: 0.5,
                 ..at(0.375)
             },
+            change_with_lost_runs: [at(0.375); 2],
+            range: 1.0,
+            sizes: [[1.0; 2]; 2],
             p: 0.001,
             verdict,
         }
@@ -1512,6 +2056,7 @@ mod tests {
                 ),
             ]),
             without_actions: 1,
+            why_without_actions: None,
             tasks_held_back: 1,
             ..report(vec![turned])
         };
@@ -1533,8 +2078,9 @@ YES. The gap between the scores of these agents changes with the harness.
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
-  Each number is a mean; the JSON report (--json on the command line) has it for each harness.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of the actions
+  in the first 5 steps. Each number is a mean; the JSON report (--json on the command line) has it
+  for each harness.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 71% to 92% of the time.
@@ -1759,7 +2305,7 @@ YES. The gap between the scores of these agents changes with the harness.
         let mut found = judged(steps, |c| c.tasks = tasks);
         (found.tasks_needed, found.enough_with_held_back) = (None, false);
         found.count_tasks_needed(100, 100, held_back, 1);
-        let json = serde_json::to_value(&found).unwrap();
+        let json = serde_json::to_value(InUnit(&found, "steps")).unwrap();
         assert_eq!(json["enough_with_held_back"], found.enough_with_held_back);
         let report = Report {
             tasks_held_back: held_back,
@@ -1999,7 +2545,7 @@ whether a difference holds elsewhere.
             note.map(|note| note.split_whitespace().collect::<Vec<_>>().join(" "))
         };
         assert_eq!(last_line(vec![left_out([0, 0])]), None);
-        let written = |runs| serde_json::to_value(left_out(runs)).unwrap();
+        let written = |runs| serde_json::to_value(InUnit(&left_out(runs), "steps")).unwrap();
         assert_eq!(written([0, 0]).get("runs_left_out"), None);
         assert_eq!(written([0, 2])["runs_left_out"], serde_json::json!([0, 2]));
         let found = vec![left_out([400, 0]), left_out([0, 0]), left_out([1, 20])];
@@ -2077,8 +2623,8 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
   -> Collect more tasks. If the harness does not matter, about 790 should settle it, of which a
      part is again kept for later tests.
 
-NO for 2 comparisons (C vs B in X and Y, F vs B in X and Y). What sets these agents apart holds
-in both harnesses.
+NO for 2 comparisons (C vs B in X and Y, F vs B in X and Y). What sets them apart in their first
+5 steps holds in both harnesses.
 
 And the differences between their scores?
 
@@ -2125,6 +2671,13 @@ harnesses.
     }
 
     /// Every answer that agents can get who ran in all harnesses, five times and with long names.
+    /// One screen has no room for every verdict at once.
+    const COMMON: [ScoreVerdict; 3] = [
+        ScoreVerdict::ChangesWithHarness,
+        ScoreVerdict::Unclear,
+        ScoreVerdict::Holds,
+    ];
+
     fn about_long_names() -> Report {
         let agent = |n: usize| format!("agent-{n}-with-a-long-model-name-{n}");
         let harness = |n: usize| format!("harness-{n}-of-the-evaluation-team");
@@ -2144,7 +2697,7 @@ harnesses.
                 })
             })
         });
-        let scores = ScoreVerdict::ALL.into_iter().flat_map(|verdict| {
+        let scores = COMMON.into_iter().flat_map(|verdict| {
             (0..5).map(move |n| ScoreComparison {
                 agents: [agent(n), agent(n + 1)],
                 harnesses: [harness(n), harness(n + 1)],
@@ -2184,7 +2737,7 @@ harnesses.
             let text = report.in_lines(most);
             assert!(text.lines().count() <= most.max(SCREEN - 2), "{text}");
             assert!(text.lines().all(|l| l.chars().count() <= 100), "{text}");
-            for verdict in ScoreVerdict::ALL {
+            for verdict in COMMON {
                 assert!(text.contains(verdict.finding()), "{text}");
             }
             // The most serious answer keeps an example with its numbers.
@@ -2217,6 +2770,21 @@ harnesses.
     }
 
     #[test]
+    fn a_report_says_why_most_runs_cannot_be_used() {
+        let without = |n: usize, why: Option<&str>| Report {
+            without_actions: n,
+            why_without_actions: why.map(String::from),
+            ..report(vec![])
+        };
+        let text = without(2, Some("the run is odd")).to_string();
+        let said = "- 2 completed runs have no usable record of actions and were left out. Most \
+                    often, the run is\n  odd.\n";
+        assert!(text.ends_with(said), "{text}");
+        let text = without(2, None).to_string();
+        assert!(text.ends_with("and were left out.\n"), "{text}");
+    }
+
+    #[test]
     fn every_finding_about_scores_is_said() {
         for (verdict, said) in [
             (
@@ -2226,6 +2794,14 @@ harnesses.
             (
                 ScoreVerdict::Unclear,
                 "CAN'T TELL. The gap between their scores may",
+            ),
+            (
+                ScoreVerdict::UnitsDiffer,
+                "CAN'T TELL. Some of these scores are so much smaller",
+            ),
+            (
+                ScoreVerdict::MissingScores,
+                "CAN'T TELL. The gap between their scores may be the same only because runs without",
             ),
             (
                 ScoreVerdict::Holds,
@@ -2241,36 +2817,106 @@ harnesses.
     }
 
     #[test]
+    fn scores_that_cannot_be_compared_leave_the_answer_open() {
+        let too_few = |agent: &str| TooFewScores {
+            agents: [agent, "B"].map(String::from),
+            harnesses: ["X", "Y"].map(String::from),
+            tasks: 9,
+        };
+        let some = |scores, too_few_scores| Report {
+            scores,
+            too_few_scores,
+            ..report(vec![])
+        };
+        let only = some(vec![], vec![too_few("C")]);
+        assert_eq!(only.answer(), Answer::CannotTell);
+        let said = "And the differences between their scores?\n\n\
+                    CAN'T TELL for 1 comparison (C vs B in X and Y). Fewer than 10 tasks have a \
+                    score from both\nagents in both harnesses.\n";
+        assert!(only.to_string().contains(said), "{only}");
+        let with = |verdict| some(vec![score(verdict)], vec![too_few("C")]);
+        let after_a_no = with(ScoreVerdict::Holds);
+        assert_eq!(after_a_no.answer(), Answer::CannotTell);
+        let text = after_a_no.to_string();
+        let open = text
+            .find("scores?\n\nCAN'T TELL for 1 comparison (C vs B in X and Y). Fewer")
+            .unwrap();
+        assert!(
+            open < text
+                .find("NO for 1 comparison (A vs B in X and Y). The gap")
+                .unwrap()
+        );
+        let after_a_yes = with(ScoreVerdict::ChangesWithHarness);
+        assert_eq!(after_a_yes.answer(), Answer::Yes);
+        assert_eq!(after_a_yes.to_string().matches("their scores?").count(), 1);
+    }
+
+    #[test]
     fn scores_hold_if_even_a_change_at_the_end_of_the_interval_is_small() {
-        let judged = |low, high, real, scale, mixes_versions| {
+        let judged = |low, high, real, range, mixes_versions| {
             let some = Estimate::new(0.0, 0.1);
+            let change = Estimate { low, high, ..some };
             let mut found = ScoreComparison {
                 agents: ["A", "B"].map(String::from),
                 harnesses: ["X", "Y"].map(String::from),
                 tasks: 100,
                 means: [[some; 2]; 2],
                 gaps: [some; 2],
-                change: Estimate { low, high, ..some },
+                change,
+                change_with_lost_runs: [change; 2],
+                range,
+                sizes: [[range; 2]; 2],
                 p: 0.5,
                 verdict: ScoreVerdict::Unclear,
             };
-            found.judge(real, scale, mixes_versions);
+            found.judge(real, mixes_versions);
             found.verdict
         };
-        let verdict = |low, high, real, scale| judged(low, high, real, scale, false);
+        let verdict = |low, high, real, range| judged(low, high, real, range, false);
+        use ScoreVerdict::Unclear;
         assert_eq!(verdict(-0.09, 0.09, false, 1.0), ScoreVerdict::Holds);
-        assert_eq!(verdict(-0.1, 0.05, false, 1.0), ScoreVerdict::Unclear);
-        assert_eq!(verdict(-0.05, 0.1, false, 1.0), ScoreVerdict::Unclear);
+        assert_eq!(verdict(-0.1, 0.05, false, 1.0), Unclear);
+        assert_eq!(verdict(-0.05, 0.1, false, 1.0), Unclear);
         // On a scale from 0 to 100, a change of 9 points is small as well.
         assert_eq!(verdict(-9.0, 9.0, false, 100.0), ScoreVerdict::Holds);
-        assert_eq!(verdict(-11.0, 9.0, false, 100.0), ScoreVerdict::Unclear);
+        assert_eq!(verdict(-11.0, 9.0, false, 100.0), Unclear);
         assert_eq!(
             verdict(0.01, 0.09, true, 1.0),
             ScoreVerdict::ChangesWithHarness
         );
+        // What lost runs could do only takes a no back.
+        use ScoreVerdict::{ChangesWithHarness, Holds, MissingScores, UnitsDiffer};
+        let lost = |lowest, highest| ScoreComparison {
+            change_with_lost_runs: [lowest, highest].map(|change| Estimate::new(change, 0.01)),
+            change: Estimate::new(0.0, 0.01),
+            ..score(Unclear)
+        };
+        let verdicts = |mut found: ScoreComparison| {
+            [(false, false), (false, true), (true, false)].map(|(real, mixed)| {
+                found.judge(real, mixed);
+                found.verdict
+            })
+        };
+        for lost in [lost(0.0, 0.2), lost(-0.2, 0.0), lost(-0.2, 0.2)] {
+            let expected = [MissingScores, Unclear, ChangesWithHarness];
+            assert_eq!(verdicts(lost), expected);
+        }
+        let nothing_lost = || lost(0.0, 0.0);
+        let expected = [Holds, Unclear, ChangesWithHarness];
+        assert_eq!(verdicts(nothing_lost()), expected);
+        // More tasks would not help if the units differ.
+        let sized = |size: f64| ScoreComparison {
+            sizes: [[1.0, 1.0], [1.0, size]],
+            ..nothing_lost()
+        };
+        let expected = [UnitsDiffer, UnitsDiffer, ChangesWithHarness];
+        assert_eq!(verdicts(sized(0.1)), expected);
+        for fine in [0.11, 0.0] {
+            assert_eq!(verdicts(sized(fine))[0], Holds);
+        }
         // Small versions may change the gap in opposite ways.
         let mixed = |real| judged(-0.09, 0.09, real, 1.0, true);
-        assert_eq!(mixed(false), ScoreVerdict::Unclear);
+        assert_eq!(mixed(false), Unclear);
         assert_eq!(mixed(true), ScoreVerdict::ChangesWithHarness);
     }
 

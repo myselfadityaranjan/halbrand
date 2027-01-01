@@ -11,6 +11,7 @@ use halbrand::records::LabelSource::SelfDeclared;
 use halbrand::records::{Factor, OutcomeRecord, TerminalStatus};
 use halbrand::{check_traces, diff, Answer, DiffOptions, Error, ImportOptions, Selection, Study};
 use halbrand_bundle::BundleError;
+use halbrand_check::ScoreVerdict;
 use halbrand_traces::ImportError;
 use serde_json::{json, Value};
 use tempfile::{tempdir, TempDir};
@@ -172,7 +173,7 @@ fn the_rewards_of_harbor_reach_the_check() {
 }
 
 #[test]
-fn a_failed_attempt_with_a_score_does_not_change_the_check() {
+fn a_failed_attempt_only_counts_for_what_the_scores_could_be() {
     let check = |fails: bool| {
         let folder = tempdir().unwrap();
         let mut lines = String::new();
@@ -193,10 +194,199 @@ fn a_failed_attempt_with_a_score_does_not_change_the_check() {
         let study = import(&folder, &ImportOptions::default()).unwrap();
         study.check().unwrap().found.scores
     };
-    let scores = check(true);
-    assert_eq!(scores, check(false));
-    let means: Vec<f64> = scores[0].means.iter().flatten().map(|m| m.value).collect();
+    let (with, without) = (&check(true)[0], &check(false)[0]);
+    let means: Vec<f64> = with.means.iter().flatten().map(|m| m.value).collect();
     assert_eq!(means, [1.0; 4]);
+    assert_eq!((&with.means, with.change), (&without.means, without.change));
+    // If half of the runs on every second task were as bad as can be, the mean would be 0.75. It is
+    // the highest already.
+    assert_eq!(without.change_with_lost_runs, [without.change; 2]);
+    let [lowest, highest] = with.change_with_lost_runs;
+    assert!((lowest.value + 0.25).abs() < 1e-9);
+    assert_eq!(highest, with.change);
+    use ScoreVerdict::{Holds, MissingScores};
+    assert_eq!((with.verdict, without.verdict), (MissingScores, Holds));
+}
+
+#[test]
+fn two_versions_of_a_harness_are_compared_like_two_harnesses_in_any_order_of_the_lines() {
+    let lines = |as_versions: bool| -> Vec<String> {
+        let runs = (0..240).map(|i| (i % 2, i / 2 % 2, i / 4 % 2, i / 8));
+        let lines = runs.map(|(place, agent, repeat, task)| {
+            let harness = match as_versions {
+                true => json!({ "harness": "h", "harness_version": place.to_string() }),
+                false => json!({ "harness": format!("h {place}") }),
+            };
+            let line = |more: Value| {
+                let mut line = json!({
+                    "agent": format!("a{agent}"), "task": format!("t{task}"),
+                    "run": place * 2 + repeat,
+                });
+                for fields in [&harness, &more] {
+                    let fields = fields.as_object().unwrap().clone();
+                    line.as_object_mut().unwrap().extend(fields);
+                }
+                format!("{line}\n")
+            };
+            let is_first = place == agent;
+            let actions = if is_first {
+                ["read", "search"]
+            } else {
+                ["test", "run"]
+            };
+            let steps = actions.map(|action| line(json!({ "action": action })));
+            // The first agent loses a few runs in the second place.
+            let is_lost = (place, agent, repeat, task % 6) == (1, 0, 0, 0);
+            let end = match is_lost {
+                true => json!({ "status": "failed" }),
+                false => json!({ "status": "completed", "score": u8::from(is_first) }),
+            };
+            steps.concat() + &line(end)
+        });
+        lines.collect()
+    };
+    let check = |lines: String| {
+        let folder = tempdir().unwrap();
+        write(folder.path(), "traces/runs.jsonl", &lines);
+        let study = import(&folder, &ImportOptions::default()).unwrap();
+        study.check().unwrap().found
+    };
+    let versions = lines(true);
+    let found = check(versions.concat());
+    let scores = &found.scores[0];
+    assert_eq!(scores.harnesses, ["h 0", "h 1"]);
+    assert_eq!(scores.verdict, ScoreVerdict::ChangesWithHarness);
+    assert_ne!(scores.change_with_lost_runs[0], scores.change);
+    assert_eq!(found.comparisons[0].steps[0].drop.value, 1.0);
+    let harnesses = check(lines(false).concat());
+    assert_eq!(harnesses.scores, found.scores);
+    assert_eq!(harnesses.comparisons[0].steps, found.comparisons[0].steps);
+    let shuffled = (0..240).map(|i| &*versions[i * 77 % 240]);
+    assert_eq!(check(shuffled.collect()), found);
+}
+
+/// The lines of one run, which did the same as all others.
+fn run(place: [&str; 2], agent: &str, task: usize, run: usize, score: f64) -> String {
+    let [harness, version] = place;
+    let line = |more: [&str; 2], score: Option<f64>| {
+        let mut line = json!({
+            "harness": harness, "harness_version": version, "agent": agent, "run": run,
+            "task": format!("t{task}"), "score": score,
+        });
+        line[more[0]] = more[1].into();
+        format!("{line}\n")
+    };
+    line(["action", "read"], None) + &line(["status", "completed"], Some(score))
+}
+
+fn a_and_b() -> Selection {
+    Selection {
+        agents: ["a", "b"].map(String::from).into(),
+        ..Selection::default()
+    }
+}
+
+#[test]
+fn an_answer_does_not_depend_on_which_repeat_comes_first() {
+    // Each run once more, after `x` was updated. In `y`, `a` never solved a task the second time.
+    let verdicts = |names_in_y: [usize; 2]| {
+        let runs = (0..160).map(|i| (["a", "b"][i % 2], i / 2 % 2, i / 4));
+        let lines = runs.map(|(agent, round, task)| {
+            let in_y = f64::from(agent == "b" || round == 0);
+            run(["x", ["1", "2"][round]], agent, task, round, 1.0)
+                + &run(["y", "1"], agent, task, names_in_y[round], in_y)
+        });
+        let folder = tempdir().unwrap();
+        write(
+            folder.path(),
+            "traces/runs.jsonl",
+            &lines.collect::<String>(),
+        );
+        let study = import(&folder, &ImportOptions::default()).unwrap();
+        let scores = study.check().unwrap().found.scores.into_iter();
+        let changes = scores.filter(|s| s.verdict == ScoreVerdict::ChangesWithHarness);
+        changes.map(|s| s.harnesses).collect::<Vec<_>>()
+    };
+    let second = ["x 2", "y"].map(String::from);
+    let first = ["x 1", "y"].map(String::from);
+    let all = ["x", "y"].map(String::from);
+    assert_eq!(verdicts([0, 1]), [second, all.clone()]);
+    assert_eq!(verdicts([1, 0]), [first, all]);
+}
+
+#[test]
+fn failed_attempts_count_whatever_a_third_agent_did() {
+    // In `x`, the first attempt of `a` failed on every fifth task. `c` ran each task twice.
+    let mut lines = String::new();
+    for (task, harness) in (0..100).flat_map(|task| [(task, "x"), (task, "y")]) {
+        let place = [harness, "1"];
+        let score = f64::from(task % 4 != 0);
+        if (harness, task % 5) == ("x", 0) {
+            let failed = json!({
+                "harness": "x", "harness_version": "1", "agent": "a", "run": 0,
+                "task": format!("t{task}"), "status": "failed",
+            });
+            lines += &format!("{failed}\n");
+        }
+        for (agent, name) in [("a", 1), ("b", 1), ("c", 1), ("c", 2)] {
+            lines += &run(place, agent, task, name, score);
+        }
+    }
+    let found = |lines: &str, only: Selection| {
+        let folder = tempdir().unwrap();
+        write(folder.path(), "traces/runs.jsonl", lines);
+        let study = import(&folder, &ImportOptions::default()).unwrap();
+        study.check_some(&only, &|_| ()).unwrap().found
+    };
+    let with_c = found(&lines, a_and_b());
+    assert_eq!(with_c.scores[0].verdict, ScoreVerdict::MissingScores);
+    let [lost] = &with_c.lost_runs[..] else {
+        panic!("{:?}", with_c.lost_runs);
+    };
+    assert_eq!([lost.failed, lost.unscored, lost.missing], [20, 0, 0]);
+    let of_all = found(&lines, Selection::default()).lost_runs;
+    assert_eq!(of_all, with_c.lost_runs);
+    let without_c = lines
+        .lines()
+        .filter(|line| !line.contains(r#""agent":"c""#));
+    let without_c: Vec<&str> = without_c.collect();
+    assert_eq!(found(&without_c.join("\n"), a_and_b()), with_c);
+}
+
+#[test]
+fn an_update_of_a_harness_leaves_a_complete_study_complete() {
+    // Each agent ran each task twice in `x` and in `y`. Only `b` did not use the update of `x`.
+    let imported = |agents: &[&str]| {
+        let mut lines = String::new();
+        for (task, round, agent) in
+            (0..160).flat_map(|i| agents.iter().map(move |a| (i / 2, i % 2, a)))
+        {
+            let version = if *agent == "b" {
+                "1"
+            } else {
+                ["1", "2"][round]
+            };
+            lines += &run(["x", version], agent, task, round, 1.0);
+            lines += &run(["y", "1"], agent, task, round, 1.0);
+        }
+        let folder = tempdir().unwrap();
+        write(folder.path(), "traces/runs.jsonl", &lines);
+        let study = import(&folder, &ImportOptions::default()).unwrap();
+        (folder, study)
+    };
+    let (_folder, study) = imported(&["a", "b", "c"]);
+    let found = study.check().unwrap().found;
+    assert_eq!(found.lost_runs, []);
+    assert!(found
+        .scores
+        .iter()
+        .all(|s| s.verdict == ScoreVerdict::Holds));
+    let without_c = imported(&["a", "b"]).1.check().unwrap().found;
+    assert_eq!(
+        study.check_some(&a_and_b(), &|_| ()).unwrap().found,
+        without_c
+    );
+    assert_eq!(study.plan().unwrap().coverage.missing_count, 0);
 }
 
 #[test]
@@ -436,10 +626,17 @@ fn a_check_repeats_what_the_import_warned_about() {
     let check = study.check().unwrap();
     let gone = "The import gave 1 warning about the traces. The text is no longer available, \
                 because some of the trials were withdrawn.";
-    assert_eq!(check.warnings, [gone]);
+    assert_eq!(check.warnings, [gone, ONE_IS_MISSING]);
     study.delete_withdrawn().unwrap();
-    assert_eq!(study.check().unwrap().warnings, [gone]);
+    assert_eq!(study.check().unwrap().warnings, [gone, ONE_IS_MISSING]);
 }
+
+/// What a check says once a run of `beta` is withdrawn.
+const ONE_IS_MISSING: &str =
+    "Some runs are missing: 1 of 3 of beta in one. The agent ran the same \
+                              tasks more often in another harness or version, and another agent did \
+                              in this one. If that has to do with how good the runs were, the \
+                              answers may be wrong.";
 
 #[test]
 fn a_check_has_no_warnings_after_an_import_without_any() {
@@ -447,7 +644,7 @@ fn a_check_has_no_warnings_after_an_import_without_any() {
     let study = import(&folder, &ImportOptions::default()).unwrap();
     assert_eq!(study.check().unwrap().warnings, [""; 0]);
     study.withdraw("t2/one/beta", "asked").unwrap();
-    assert_eq!(study.check().unwrap().warnings, [""; 0]);
+    assert_eq!(study.check().unwrap().warnings, [ONE_IS_MISSING]);
 }
 
 #[test]

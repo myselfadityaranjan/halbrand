@@ -46,7 +46,7 @@ If you want to train a model that names agents, three more parts follow:
 | `halbrand-westfold` | Plans a study and splits its tasks |
 | `halbrand-estel` | The audit, and the intervals |
 | `halbrand-hollin` | Models, the naming gate, the sealed test, and the continuity of a user |
-| `halbrand-math` | Logistic regression, random numbers and averages |
+| `halbrand-math` | Logistic regression, distributions, random numbers and averages |
 | `halbrand-py` | The bridge to Python, `halbrand._core` |
 | `halbrand-wasm` | The bridge to the browser |
 | `halbrand-silvertine` | Benchmarks |

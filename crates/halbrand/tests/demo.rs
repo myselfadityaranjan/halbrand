@@ -60,6 +60,7 @@ fn check_tasks(seed: u64, used: impl Fn(usize) -> bool) -> Report {
         harness: context.runner,
         harness_version: None,
         task: context.task_lineage.clone(),
+        repeat_of: None,
         group: context.task_lineage,
         completed: true,
         score: None,

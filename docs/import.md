@@ -2,7 +2,7 @@
 
 A trace is the file in which a harness records what an agent did in one run. This page shows how to lay out your traces, what to do if a file or a tool is not known, and which runs count as failed.
 
-All of it is true for `halbrand import`, `halbrand check` and `halbrand diff`. They read traces in the same way, and all three take `--layout` and `--tools`.
+All of it is true for `halbrand import`, `halbrand check` and `halbrand diff`. They read traces in the same way, and all three take `--layout`, `--tools` and `--cutoffs`.
 
 ## Start with one folder
 
@@ -71,7 +71,7 @@ Links are followed, and hidden files are skipped. A link to a file that was read
 
 If an agent ran a task more than once, `{run}` says what tells the runs apart. All of them are kept. They make the result of a task more exact, but they never count as more tasks.
 
-If a failed run was tried again, the good run counts. The command says how many failed runs have a good one beside them.
+If a failed run was tried again, the good run counts. The command says how many failed runs have a good one beside them. `check` still [asks what the failed ones could change](harness-check.md#runs-that-failed-or-have-no-score) before it says NO about scores.
 
 ### Groups of related tasks
 
@@ -155,7 +155,7 @@ Then compare the versions:
 halbrand diff scores.hb scores.hb --agents careful,quick
 ```
 
-`print(runs)` shows the name of every run. If the layout names groups, a name starts with the group: `group/task/harness/agent`. If it has `{run}`, the number of the run comes last. For a score between 0 and 1, write `"score": 0.7` instead of `"solved"`. [Files of a study](data-contract.md#outcomesparquet) describes all columns. For a pipeline that does all of this, see [Check agents in CI](pipelines.md#if-your-traces-have-no-results).
+`print(runs)` shows the name of every run. If the layout names groups, a name starts with the group: `group/task/harness/agent`. If it has `{run}`, the number of the run comes last. For a score between 0 and 1, write `"score": 0.7` instead of `"solved"`. All scores [need the same unit](harness-check.md#if-the-runs-have-scores), so do not mix 0.7 and 70. [Files of a study](data-contract.md#outcomesparquet) describes all columns. For a pipeline that does all of this, see [Check agents in CI](pipelines.md#if-your-traces-have-no-results).
 
 If you write the traces yourself, [the format of Halbrand](#a-format-you-can-write-yourself) has fields for the result.
 
@@ -178,7 +178,7 @@ A run that hit a limit, filled its context window or got stuck in a loop is not 
 
 An error that Halbrand does not know counts as the agent's doing, except in [older versions of Harbor](#runs-made-with-harbor).
 
-A failed run stays in the study, with its cost and without its score. `check` leaves it out. `diff` counts it as not solved, because the new version may be the cause. The score of every other run counts, even if its trace is missing or damaged.
+A failed run stays in the study, with its cost and without its score. `check` leaves it out, [counts it by agent and harness, and says what it could change](harness-check.md#runs-that-failed-or-have-no-score). `diff` counts it as not solved, because the new version may be the cause. The score of every other run counts, even if its trace is missing or damaged.
 
 **Some traces do not say how the run ended.** These are lists of messages, the first event log of OpenHands, single logs of Harbor, and files without an `exit_status` or a `status`. Some [traces of OpenTelemetry](opentelemetry.md#how-a-run-ended) do not say it either. A run that does not say how it ended counts as complete, and the command warns and says how many there are.
 
@@ -298,7 +298,7 @@ Every line names its run:
 | Field | |
 |---|---|
 | `harness`, `agent`, `task` | Needed on every line. |
-| `run` | A number or a name that tells repeats of the same task apart. |
+| `run` | A number or a name that tells repeats of the same task apart. They are compared in the order of these numbers or names. |
 | `group` | The [group of related tasks](#groups-of-related-tasks). Name it on every line or on none. |
 | `harness_version` | One line of the run is enough. |
 

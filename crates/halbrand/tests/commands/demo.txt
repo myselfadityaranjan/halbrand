@@ -17,8 +17,8 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
   -> Collect more tasks. If the harness does not matter, about 660 should settle it, of which a
      part is again kept for later tests.
 
-NO for 1 comparison (careful vs quick in editor and terminal). What sets these agents apart
-holds in both harnesses.
+NO for 1 comparison (careful vs quick in editor and terminal). What sets them apart in their
+first 40 steps holds in both harnesses.
 
 And the differences between their scores?
 
@@ -29,7 +29,7 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
   ... and 5 more, listed in the JSON report (--json on the command line)
 
 - Within and across: how often a classifier knows which run is whose, if it learned in the same
-  harness (within) or in the other (across). 50% is a coin toss.
+  harness (within) or in the other (across). It sees the first 40 steps. 50% is a coin toss.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 40% to 92% of the time.
@@ -73,8 +73,8 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
                                               across      63%       97%       98%       97%
   -> Collect more tasks. If the harness does not matter, about 690 should settle it.
 
-NO for 3 comparisons (quick vs twin-a in editor and terminal, ...). What sets these agents apart
-holds in both harnesses.
+NO for 3 comparisons (quick vs twin-a in editor and terminal, ...). What sets them apart in
+their first 40 steps holds in both harnesses.
 
 And the differences between their scores?
 
@@ -89,7 +89,7 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
   ... and 3 more, listed in the JSON report (--json on the command line)
 
 - Within and across: how often a classifier knows which run is whose, if it learned in the same
-  harness (within) or in the other (across). 50% is a coin toss.
+  harness (within) or in the other (across). It sees the first 40 steps. 50% is a coin toss.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 42% to 89% of the time.
@@ -120,8 +120,8 @@ CAN'T TELL. The harness may matter, but these tasks do not settle it.
                                               across      65%       96%       95%       95%
   -> Collect more tasks. If the harness does not matter, about 620 should settle it.
 
-NO for 3 comparisons (quick vs twin-a in editor and terminal, ...). What sets these agents apart
-holds in both harnesses.
+NO for 3 comparisons (quick vs twin-a in editor and terminal, ...). What sets them apart in
+their first 40 steps holds in both harnesses.
 
 And the differences between their scores?
 
@@ -136,7 +136,7 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
   ... and 3 more, listed in the JSON report (--json on the command line)
 
 - Within and across: how often a classifier knows which run is whose, if it learned in the same
-  harness (within) or in the other (across). 50% is a coin toss.
+  harness (within) or in the other (across). It sees the first 40 steps. 50% is a coin toss.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 57% to 85% of the time.

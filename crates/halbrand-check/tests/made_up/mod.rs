@@ -3,6 +3,7 @@
 
 pub mod versions;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use halbrand_check::{Measure, Run, Study};
@@ -111,6 +112,23 @@ pub fn study_where(
     let tasks = (0..tasks).map(|task| task.to_string());
     let runs = tasks.flat_map(|task| runs_on(&task, cells, &mut dice, &change));
     study_of(runs.collect(), cells, seed)
+}
+
+/// The same with runs of different lengths. Half of the runs in a cell have fewer steps than
+/// `median` says, and half have more.
+pub fn study_with_lengths(
+    tasks: usize,
+    cells: &[Cell],
+    seed: u64,
+    median: impl Fn(&Cell) -> f64,
+) -> Study {
+    let dice = RefCell::new(Dice::new(seed + 1000));
+    study_where(tasks, cells, seed, |cell, actions| {
+        let mut dice = dice.borrow_mut();
+        let length = (median(cell) * (0.5 * dice.normal()).exp()) as usize;
+        actions.truncate(length);
+        actions.resize_with(length, || dice.usual_action(cell.late));
+    })
 }
 
 /// Harness X is updated during the study, and the last `late` tasks run in version 2 of it. From

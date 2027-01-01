@@ -58,8 +58,11 @@ pub const USUAL_MARGIN: f64 = 0.05;
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Versions {
+    /// The runs of the old version. All of them name one agent.
     pub old: Vec<Run>,
+    /// The runs of the new version.
     pub new: Vec<Run>,
+    /// What was looked at in each run, one entry for each table of features.
     pub measures: Vec<Measure>,
     /// What the cutoffs count, such as "steps" or "ms".
     pub unit: String,
@@ -74,6 +77,7 @@ pub struct Versions {
     /// Whether another version of the harness is part of the change. Otherwise, a run is only compared
     /// with runs of the same task in the same one.
     pub with_harness: bool,
+    /// Makes the division of the tasks repeatable.
     pub seed: u64,
 }
 
@@ -130,17 +134,22 @@ impl Versions {
 /// How many runs were in one version of a harness. `None` stands for runs that do not say.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessRuns {
+    /// The version of the harness.
     pub version: Option<String>,
+    /// How many runs there are.
     pub runs: usize,
 }
 
 /// One version of the agent, and what became of the runs that are compared.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Version {
+    /// The agent.
     pub agent: String,
     /// The harnesses it ran in, with the versions of each.
     pub harnesses: BTreeMap<String, Vec<HarnessRuns>>,
+    /// Its tasks. A task that it ran in several harnesses counts once.
     pub tasks: usize,
+    /// Its runs.
     pub runs: usize,
     /// The fewest and the most runs of a task in one harness, among those that it ran at all.
     pub runs_per_task: [usize; 2],

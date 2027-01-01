@@ -90,6 +90,7 @@ Options:
                          `harbor` stands for a jobs folder of Harbor [default:
                          {harness}/{agent}/{task}.json]
       --tools <FILE>     A TOML file that says what tools do that Halbrand does not know
+      --cutoffs <N,N>    Look at each run after this many steps [default: 5,10,20,40]
       --json             Print all numbers as JSON
   -h, --help             Print help
 
@@ -125,6 +126,7 @@ Options:
                                    [default: {harness}/{agent}/{task}.json]
       --tools <FILE>               A TOML file that says what tools do that Halbrand does not
                                    know
+      --cutoffs <N,N>              Look at each run after this many steps [default: 5,10,20,40]
       --markdown                   Print a report for a pull request
       --json                       Print all numbers as JSON
   -h, --help                       Print help
@@ -156,6 +158,7 @@ Options:
                           `harbor` stands for a jobs folder of Harbor [default:
                           {harness}/{agent}/{task}.json]
       --tools <FILE>      A TOML file that says what tools do that Halbrand does not know
+      --cutoffs <N,N>     Look at each run after this many steps [default: 5,10,20,40]
       --outsider <AGENT>  An agent that a model must not name, to test for outsiders. Can be
                           repeated
       --json              Print all that was found as JSON
