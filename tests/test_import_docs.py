@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import json
 import re
-import shutil
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -155,8 +154,45 @@ def test_a_file_of_tools_can_be_tried_on_one_file_of_spans(
     text = SPANS.read_text(encoding="utf-8")
     code, with_tools = python_that_reads_spans()
     [path] = re.findall(r"^    path: (\S+)$", text, re.M)
-    (tmp_path / path).parent.mkdir(parents=True)
-    shutil.copy(FIXTURES / "otel_openllmetry.json", tmp_path / path)
+    target = tmp_path / path
+    target.parent.mkdir(parents=True)
+    # Build a self-contained OTLP JSON trace with three `shell` tool calls.
+    spans = [
+        {
+            "traceId": f"{1:032x}",
+            "spanId": f"{1:016x}",
+            "parentSpanId": "",
+            "name": "agent",
+            "startTimeUnixNano": "1000000",
+            "endTimeUnixNano": "9000000",
+            "attributes": [
+                {"key": "gen_ai.operation.name", "value": {"stringValue": "invoke_agent"}}
+            ],
+        },
+        *[
+            {
+                "traceId": f"{1:032x}",
+                "spanId": f"{i + 1:016x}",
+                "parentSpanId": f"{1:016x}",
+                "name": "shell",
+                "startTimeUnixNano": str((i + 1) * 1_000_000),
+                "endTimeUnixNano": str((i + 1) * 1_000_000 + 500_000),
+                "attributes": [
+                    {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+                    {"key": "gen_ai.tool.name", "value": {"stringValue": "shell"}},
+                    {
+                        "key": "gen_ai.tool.call.arguments",
+                        "value": {"stringValue": json.dumps({"command": cmd})},
+                    },
+                ],
+            }
+            for i, cmd in enumerate(("ls", "cat a.py", "pytest"), start=1)
+        ],
+    ]
+    target.write_text(
+        json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}),
+        encoding="utf-8",
+    )
     monkeypatch.chdir(tmp_path)
     names: dict[str, object] = {}
     with pytest.raises(hb.UnknownToolsError) as asked:
