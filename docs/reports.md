@@ -426,9 +426,6 @@ What [traces of OpenTelemetry](opentelemetry.md) leave open about the runs of on
 | `traces_without_calls` | whole number | Traces, or parts of them, with work but without an agent and without the call of a tool. They are no runs. |
 | `unknown_operations` | list of texts | Kinds of operations that Halbrand does not know. |
 | `written_by` | list of texts | The libraries that recorded the calls. |
-| `lacking_spans` | whole number | Runs whose agent stands below a missing span. |
-| `lacking_ends` | whole number | Runs with a call that has no end. |
-| `incomplete_example` | text or null | The file of a run that lacks one of these. |
 | `without_agent` | whole number | Runs without a span of the agent. |
 | `without_agent_example` | text or null | The file of one of them. |
 | `files_of_several` | whole number | Files with several runs. |
