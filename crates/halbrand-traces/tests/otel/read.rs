@@ -1423,7 +1423,7 @@ fn large_exports_are_read_quickly() {
     let [few, many] = [625, 10_000].map(large_exports);
     for (at, (few, many)) in few.iter().zip(&many).enumerate() {
         assert_no_square(&format!("export {at}"), few, many, |(text, runs)| {
-            assert_eq!(count(text), *runs);
+            assert_eq!(read(text).map_or(0, |traces| traces.len()), *runs);
         });
     }
 }
