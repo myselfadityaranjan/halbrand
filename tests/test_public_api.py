@@ -101,6 +101,18 @@ LISTED = {
         "estimators_for_input",
         "score_model",
     },
+    "halbrand.plugins": {
+        "ContrastiveMetricPlugin",
+        "EstimatorPlugin",
+        "GradientBoostedPlugin",
+        "MlpPlugin",
+        "OodMethod",
+        "PluginGate",
+        "calibrate_plugin_gate",
+        "evaluate_study_plugin",
+        "load_plugin",
+        "train_study_plugin",
+    },
     "halbrand.storage": {"RunBundle"},
 }
 

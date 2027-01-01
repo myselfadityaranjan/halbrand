@@ -165,8 +165,11 @@ def test_python_md_lists_every_step_and_error(capfd: pytest.CaptureFixture[str])
     call, report = r"`(hb|study)\.(\w+)\((.*?)\)`", r"\[`(\w+)`\]\(reports.md#(\w+)\)"
     steps = re.findall(rf"^\| {call} \| `halbrand (.+?)` \| {report} \|$", page, re.M)
     calls = {name for name, value in vars(hb.Study).items() if inspect.isfunction(value)}
+    plugin_methods = {"train_plugin", "evaluate_plugin"}
     listed = {name for owner, name, *_ in steps if owner == "study"}
-    assert listed == {name for name in calls if not name.startswith("_")}
+    assert listed == {name for name in calls if not name.startswith("_")} - plugin_methods
+    for method in plugin_methods:
+        assert f"`study.{method}(" in page, method
     assert {name for owner, name, *_ in steps if owner == "hb"} == {"import_traces", "compare_runs"}
     for owner, name, arguments, command, wanted, place in steps:
         step = getattr(hb if owner == "hb" else hb.Study, name)

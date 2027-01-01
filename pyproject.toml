@@ -37,6 +37,11 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
+ml = [
+    "numpy>=1.26",
+    "scikit-learn>=1.6",
+    "scipy>=1.11",
+]
 dev = [
     "maturin>=1.7",
     "mypy==2.5.0",

@@ -193,3 +193,21 @@ print(hb.report_text("test", study.evaluate()))
 ```
 
 The model named the agent of 12 runs correctly in a harness that it had never seen, and gave 9 wrong names. A later `plan` does not change splits that you wrote yourself.
+
+## Python ML plug-ins
+
+Install the optional ML extras (`pip install "halbrand[ml]"`) to train non-linear Python estimators (`GradientBoostedPlugin`, `MlpPlugin`, `ContrastiveMetricPlugin`, or your own `EstimatorPlugin`) through `study.train_plugin(...)` and score them once on the sealed test split through `study.evaluate_plugin(...)`. Every plug-in serializes strictly as JSON metadata plus NumPy `.npz` numeric arrays (`allow_pickle=False`, never `pickle`), inheriting Halbrand's split isolation, column-order checks, SHA-256 verification, withdrawal lineage, and sealed-test counter.
+
+<!-- not run: requires optional halbrand[ml] extras -->
+```python
+from halbrand.plugins import ContrastiveMetricPlugin
+
+plugin = ContrastiveMetricPlugin(name="contrastive", embed_dim=16)
+trained = study.train_plugin(
+    plugin,
+    views=["order_v1", "rhythm_v1", "trajectory_v1"],
+    cutoff=800,
+    ood_method="class_mahalanobis",
+)
+evaluated = study.evaluate_plugin("contrastive")
+```

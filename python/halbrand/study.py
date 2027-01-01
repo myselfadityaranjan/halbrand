@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Literal, overload
+from typing import Any, Literal, overload
 
 from halbrand import _core
 from halbrand.adapters.folder import CUTOFFS, LAYOUT, import_traces
@@ -168,6 +168,40 @@ class Study:
         """
         report: EvaluationReport = json.loads(self._core.test(model_name))
         return report
+
+    def train_plugin(
+        self,
+        plugin: Any,
+        *,
+        views: Sequence[str] | None = None,
+        cutoff: int | None = None,
+        ood_method: Literal[
+            "class_mahalanobis", "knn", "energy", "conformal"
+        ] = "class_mahalanobis",
+        max_outsider_naming_rate: float | None = None,
+        seed: int = 0,
+    ) -> dict[str, Any]:
+        """Trains and calibrates a safe non-pickle Python ML plug-in without touching test trials.
+
+        Requires optional ML dependencies (`pip install "halbrand[ml]"`).
+        """
+        from halbrand.plugins import train_study_plugin
+
+        return train_study_plugin(
+            self,
+            plugin,
+            views=views,
+            cutoff=cutoff,
+            ood_method=ood_method,
+            max_outsider_naming_rate=max_outsider_naming_rate,
+            seed=seed,
+        )
+
+    def evaluate_plugin(self, plugin_name: str) -> dict[str, Any]:
+        """Scores a trained Python plug-in on sealed test trials with lineage checks."""
+        from halbrand.plugins import evaluate_study_plugin
+
+        return evaluate_study_plugin(self, plugin_name)
 
     @overload
     def report(self, *, as_markdown: Literal[False] = False) -> StudyReport: ...
