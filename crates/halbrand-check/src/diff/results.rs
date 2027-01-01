@@ -15,6 +15,7 @@ use crate::runs::Run;
 pub enum Outcome {
     /// Every score is 0 or 1.
     Solved,
+    /// There are other scores.
     Score,
     /// Whether the run ended normally, because not both versions have scores.
     Finished,
@@ -24,7 +25,9 @@ pub enum Outcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
+    /// It does worse.
     Worse,
+    /// It does better.
     Better,
     /// It may be a little worse, but by less than the margin.
     NoWorse,
@@ -40,23 +43,32 @@ pub enum Verdict {
 /// A task on which the two versions did not do equally well, with the mean result of each.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChangedTask {
+    /// The task. If there are several harnesses, also the harness, such as "task-01 in terminal".
     pub task: String,
+    /// The mean result of the old version.
     pub old: f64,
+    /// The mean result of the new version.
     pub new: f64,
 }
 
 /// The results of both versions on the tasks that both have results for.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Results {
+    /// What the result of a run is.
     pub outcome: Outcome,
+    /// What the results say about the new version.
     pub verdict: Verdict,
+    /// The mean result of the old version.
     pub old: f64,
+    /// The mean result of the new version.
     pub new: f64,
     /// New minus old.
     pub change: Estimate,
     /// A loss smaller than this is accepted.
     pub margin: f64,
+    /// The lowest and the highest result that a run can have.
     pub range: Range,
+    /// Tasks that both versions have results for.
     pub tasks: usize,
     /// Groups of related tasks. Each counts once.
     pub groups: usize,
@@ -72,13 +84,16 @@ pub struct Results {
     pub without_crashes: Option<Verdict>,
     /// From the largest to the smallest change.
     pub worse: Vec<ChangedTask>,
+    /// Tasks on which the new version does better, in the same order.
     pub better: Vec<ChangedTask>,
 }
 
 /// The lowest and the highest result that a run can have.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Range {
+    /// The lowest result.
     pub lowest: f64,
+    /// The highest result.
     pub highest: f64,
     /// Whether the caller said so. Otherwise, scores go from 0 to 1, or as far as those of the runs.
     pub given: bool,
@@ -96,6 +111,7 @@ pub struct Unknown {
 }
 
 impl Unknown {
+    /// Whether there are any such runs.
     pub fn any(&self) -> bool {
         *self != Self::default()
     }

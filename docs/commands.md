@@ -48,6 +48,7 @@ Usage: `halbrand check [OPTIONS] <TRACES|STUDY>`
 | `--harnesses <X,Y>` | all harnesses | Look at these harnesses only. |
 | `--layout <LAYOUT>` | `{harness}/{agent}/{task}.json` | Where the path of a file names the harness, the agent and the task. [Import your traces](import.md) explains it. Only for a folder of traces. |
 | `--tools <FILE>` | no file | A TOML file that says what tools do that Halbrand does not know. Only for a folder of traces. |
+| `--cutoffs <N,N>` | `5,10,20,40` | The numbers of steps after which the check looks at each run. Only for a folder of traces. A study has them in its [settings](settings.md#change-a-setting). |
 | `--json` | off | Print all numbers as JSON. |
 
 A folder of traces is checked without writing anything. A study keeps the report in `report/check.json`, unless you chose `--agents` or `--harnesses`.
@@ -76,6 +77,7 @@ Usage: `halbrand diff [OPTIONS] <OLD> <NEW>`
 | `--with-harness` | off | The harness changed as well, so judge the agent and its harness together. |
 | `--layout <LAYOUT>` | `{harness}/{agent}/{task}.json` | As for `check`. |
 | `--tools <FILE>` | no file | As for `check`. |
+| `--cutoffs <N,N>` | `5,10,20,40` | As for `check`. |
 | `--markdown` | off | Print a report for a pull request. Not together with `--json`. |
 | `--json` | off | Print all numbers as JSON. |
 
@@ -101,6 +103,7 @@ Usage: `halbrand import [OPTIONS] <TRACES>`
 | `--list-tools` | off | Only print the tools in the traces and what each counts as. The output can be used as the file for `--tools`. Not together with `--out`, `--outsider` or `--json`. |
 | `--layout <LAYOUT>` | `{harness}/{agent}/{task}.json` | Where the path of a file names the harness, the agent and the task. `{group}`, `{run}`, `{version}` and `*` can be used too, and `harbor` stands for a jobs folder of Harbor. |
 | `--tools <FILE>` | no file | A TOML file that says what tools do that Halbrand does not know. |
+| `--cutoffs <N,N>` | `5,10,20,40` | The numbers of steps after which the study looks at each run. |
 | `--outsider <AGENT>` | no agent | An agent that a model must not name. It is only used to test whether a model stays silent about [outsiders](concepts.md#listed-agent-and-outsider). You can give this option several times. |
 | `--json` | off | Print all that was found as JSON. |
 

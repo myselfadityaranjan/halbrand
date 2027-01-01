@@ -1,6 +1,6 @@
 [package]
 name = "halbrand-math"
-description = "Logistic regression, random numbers and averages that several parts of Halbrand share."
+description = "Logistic regression, distributions, random numbers and averages that several parts of Halbrand share."
 readme = "README.md"
 version.workspace = true
 edition.workspace = true

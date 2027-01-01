@@ -1,9 +1,8 @@
 //! Intervals for shares, and how well probabilities match what happens.
 
-use halbrand_math::Rng;
+use halbrand_math::{beta_quantile, t_critical_squared, Rng};
 use serde::{Deserialize, Serialize};
 
-use crate::beta::{beta_quantile, t_critical_squared};
 use crate::error::{invalid, EstelResult};
 
 /// Larger samples are refused, because nobody has them and rounding would spoil the answer.

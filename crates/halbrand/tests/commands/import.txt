@@ -288,9 +288,12 @@ whether a difference holds elsewhere.
   beta vs gamma   editor
   -> Say which harness the comparison is about, or run both agents in a second one.
 
-1 trace cannot be read; --json says why. 1 file in mixed was ignored, because it is not a trace
-or does not fit the layout: notes.txt. Nothing was written. To keep these runs as a study, use
-halbrand import.
+Warning: Failed and incomplete runs are left out, except for known scores: 1 of 2 of beta in
+editor. If the agent or the harness made them fail, the answers may be wrong.
+
+1 run failed or cannot be read; --json says why. 1 file in mixed was ignored, because it is not
+a trace or does not fit the layout: notes.txt. Nothing was written. To keep these runs as a
+study, use halbrand import.
 [exit 4]
 
 $ halbrand check mixed --agents alpha,gamma

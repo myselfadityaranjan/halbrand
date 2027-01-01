@@ -12,12 +12,15 @@ use crate::estimate::{real, Estimate};
 use crate::runs::{Measure, Run, Shared};
 use crate::watch::Parts;
 
+/// Do the two versions act differently?
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
+    /// They do, and chance does not explain it.
     Different,
     /// Two runs are told apart less than 60% of the time, and no difference was found.
     Alike,
+    /// These tasks do not settle it.
     Unclear,
 }
 
@@ -26,7 +29,9 @@ pub enum Verdict {
 pub struct Change {
     /// Tasks where it is known for both.
     pub tasks: usize,
+    /// The mean of the old version.
     pub old: f64,
+    /// The mean of the new version.
     pub new: f64,
     /// New minus old, with a 95% interval. None if there are too few tasks for one.
     pub change: Option<Estimate>,
@@ -43,14 +48,18 @@ pub struct Change {
 pub struct ToldApart {
     /// How much of each run it saw.
     pub cutoff: i64,
+    /// How often it was right. 0.5 is a guess.
     pub rate: Estimate,
 }
 
 /// How the versions act on tasks where both have runs that ended normally with recorded actions.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Behaviour {
+    /// Whether they act differently.
     pub verdict: Verdict,
+    /// Tasks with recorded actions of both versions.
     pub tasks: usize,
+    /// Independent groups of these tasks.
     pub groups: usize,
     /// The chance of such differences in all features together if nothing changed on average.
     pub p: f64,

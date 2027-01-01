@@ -392,11 +392,11 @@ Imported 5 tasks into tiny.hb
 Next: halbrand check tiny.hb
 
 $ halbrand diff tiny.hb tiny.hb --agents alpha,beta --tools tools.toml
-! error: --layout and --tools say how to read a folder of traces, but both versions are studies; leave them out
+! error: --layout, --tools and --cutoffs say how to read a folder of traces, but both versions are studies; leave them out
 [exit 2]
 
 $ halbrand diff tiny.hb tiny.hb --agents alpha,beta --layout "{harness}/{agent}/{task}.jsonl"
-! error: --layout and --tools say how to read a folder of traces, but both versions are studies; leave them out
+! error: --layout, --tools and --cutoffs say how to read a folder of traces, but both versions are studies; leave them out
 [exit 2]
 
 $ halbrand diff tiny.hb unknown-tools.jsonl --agents alpha --tools tools.toml

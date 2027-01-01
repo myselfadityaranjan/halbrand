@@ -58,10 +58,12 @@ fn answers(check: &CheckReport) -> String {
     let found = &check.found;
     let behaviour = found.comparisons.iter().map(|c| c.verdict.answer());
     let mut text = tally("comparison", &Vec::from_iter(behaviour));
-    if !found.scores.is_empty() {
-        let scores = found.scores.iter().map(|s| s.verdict.answer());
+    let scores = found.scores.iter().map(|s| s.verdict.answer());
+    let too_few = found.too_few_scores.iter().map(|_| Answer::CannotTell);
+    let scores: Vec<Answer> = scores.chain(too_few).collect();
+    if !scores.is_empty() {
         text += " Scores: ";
-        text += &tally("comparison", &Vec::from_iter(scores));
+        text += &tally("comparison", &scores);
     }
     text
 }

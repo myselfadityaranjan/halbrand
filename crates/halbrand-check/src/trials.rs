@@ -17,11 +17,15 @@ use crate::runs::{CheckError, Measure, Run};
 pub struct Trials {
     /// Every two of these are compared.
     pub agents: Vec<String>,
+    /// What to look at in each run, such as "counts_v1".
     pub views: Vec<String>,
+    /// How much of each run to look at, in `unit`. Each view is taken at each of these.
     pub cutoffs: Vec<i64>,
     /// What the cutoffs count, such as "steps" or "ms".
     pub unit: String,
+    /// How the views read the actions.
     pub extract: ExtractOptions,
+    /// The recorded runs of all agents.
     pub trials: Vec<Trial>,
     /// Tasks that are kept for a later test and are not among the trials.
     #[serde(default)]
@@ -29,6 +33,7 @@ pub struct Trials {
     /// How many tasks the groups hold, if the study names groups of related tasks.
     #[serde(default)]
     pub tasks_in_groups: Option<usize>,
+    /// Makes the division of the tasks repeatable.
     pub seed: u64,
 }
 
@@ -36,13 +41,21 @@ pub struct Trials {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Trial {
+    /// The name of the run. Its events carry the same one.
     pub trial_id: String,
+    /// The agent.
     pub agent: String,
+    /// The harness that it ran in.
     pub harness: String,
+    /// The version of the harness, or none if the run does not say it.
     #[serde(default)]
     pub harness_version: Option<String>,
     /// Runs are compared with runs of the same task, under the same conditions.
     pub task: String,
+    /// The whole task, if `task` stands for one round of it, such as the second run of each agent.
+    /// Two versions of a harness are compared on whole tasks, because they can have different rounds.
+    #[serde(default)]
+    pub repeat_of: Option<String>,
     /// Tasks that are related to each other share a group, which counts once.
     pub group: String,
     /// Whether the run ended normally and all of its events were kept.
@@ -54,7 +67,9 @@ pub struct Trial {
     /// What the run cost in US dollars, if that is known.
     #[serde(default)]
     pub cost_usd: Option<f64>,
+    /// How much was recorded. The order of the events may be missing.
     pub source_granularity: SourceGranularity,
+    /// The events of the run, in any order.
     pub observations: Vec<ObservationRecord>,
 }
 
@@ -84,7 +99,11 @@ impl Trials {
             .trials
             .into_par_iter()
             .map(|trial| {
-                let Seen { features, lengths } = seen(&trial, &views, &self.cutoffs)?;
+                let Seen {
+                    features,
+                    lengths,
+                    unusable,
+                } = seen(&trial, &views, &self.cutoffs, &self.unit)?;
                 let actions = match features.iter().any(Option::is_some) {
                     true => actions(&trial),
                     false => BTreeMap::new(),
@@ -94,6 +113,7 @@ impl Trials {
                     harness: trial.harness,
                     harness_version: trial.harness_version,
                     task: trial.task,
+                    repeat_of: trial.repeat_of,
                     group: trial.group,
                     completed: trial.completed,
                     features,
@@ -101,6 +121,7 @@ impl Trials {
                     cost_usd: trial.cost_usd,
                     actions,
                     lengths,
+                    unusable,
                 })
             })
             .collect();
@@ -125,6 +146,8 @@ struct Seen {
     features: Vec<Option<Vec<f64>>>,
     /// The number of actions behind each vector.
     lengths: Vec<u64>,
+    /// Why there is no vector although there are events.
+    unusable: Option<String>,
 }
 
 /// There is no vector if no view found usable actions, because runs that did nothing look alike and
@@ -133,19 +156,26 @@ fn seen(
     trial: &Trial,
     views: &[(ViewKind, Extractor)],
     cutoffs: &[i64],
+    unit: &str,
 ) -> Result<Seen, CheckError> {
     let nothing = Seen {
         features: vec![None; views.len() * cutoffs.len()],
         lengths: Vec::new(),
+        unusable: None,
     };
-    if !trial.completed {
+    if !trial.completed || trial.observations.is_empty() {
         return Ok(nothing);
     }
-    let (mut found, mut acted) = (nothing.clone(), false);
+    let unusable = |why: String| Seen {
+        unusable: Some(why),
+        ..nothing.clone()
+    };
+    let (mut found, mut acted, mut silence) = (nothing.clone(), false, None);
     for (c, &cutoff) in cutoffs.iter().enumerate() {
         let replay = replay(trial, cutoff)?;
         if replay.state == AssessmentState::Degraded {
-            return Ok(nothing);
+            let why = "the run has different events with the same number (`seq`)";
+            return Ok(unusable(why.to_owned()));
         }
         found.lengths.push(replay.visible_events().len() as u64);
         let ordered = replay.source_granularity == SourceGranularity::EventStream;
@@ -157,6 +187,7 @@ fn seen(
                 .row(&replay)
                 .map_err(|e| refused(trial, e.to_string()))?;
             acted |= view.state == AssessmentState::Issued;
+            silence = view.reason;
             let known = view.values.iter().zip(&view.validity_mask);
             let values = known.map(|(value, known)| if *known { *value } else { 0.0 });
             found.features[v * cutoffs.len() + c] = Some(values.collect());
@@ -164,7 +195,18 @@ fn seen(
     }
     // The measures go through all cutoffs of one view, and then through those of the next one.
     found.lengths = found.lengths.repeat(views.len());
-    Ok(if acted { found } else { nothing })
+    if acted {
+        return Ok(found);
+    }
+    let is_late = found.lengths.iter().all(|seen| *seen == 0);
+    Ok(unusable(match (is_late, silence) {
+        (true, _) => {
+            let last = cutoffs.iter().max().copied().unwrap_or_default();
+            format!("the run has no action in the first {last} {unit}, counted from its start")
+        }
+        (_, Some(reason)) => format!("the views see nothing in the run ({reason})"),
+        _ => "the views need the order of its events, which was not recorded".to_owned(),
+    }))
 }
 
 /// How often the whole run did each kind of action. An event that was sent twice counts once.

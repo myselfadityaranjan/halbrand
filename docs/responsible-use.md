@@ -18,7 +18,7 @@ Do not accuse, block or punish anyone because of a result from Halbrand.
 
 ## Say what a result covers
 
-- `halbrand check` looks at the type, order and number of actions. It does not say which agent is better.
+- `halbrand check` looks at the type, order and number of actions, up to the last cutoff. It does not say which agent is better.
 - Name the harnesses, their versions and the tasks when you publish a result. Other harnesses, versions or tasks can give another answer.
 - An import takes the name of the agent from the trace or its path. Halbrand warns if a trace names another model than the agent. If the trace itself is wrong or names no model, Halbrand cannot notice it.
 

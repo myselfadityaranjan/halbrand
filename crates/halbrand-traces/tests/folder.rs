@@ -979,6 +979,45 @@ fn a_failed_attempt_does_not_take_the_place_of_a_good_one() {
     assert!(report.notes.is_empty(), "{:?}", report.notes);
 }
 
+#[test]
+fn repeats_count_in_the_order_of_their_names_whatever_their_version() {
+    // Each run as its agent, its name and the number of its block.
+    let runs = [
+        ("a", "9", "1"),
+        ("a", "10", "2"),
+        ("b", "1", "1"),
+        ("b", "2", "2"),
+    ];
+    let expected = runs.map(|(agent, run, number)| (format!("{agent}/{run}"), number.to_owned()));
+    let numbers = |lines: String| {
+        let root = TempDir::new().unwrap();
+        write(root.path(), "runs.jsonl", lines);
+        let import = plan(&root, "{harness}/{agent}/{task}").unwrap();
+        let trials = import.trials.iter().map(|trial| {
+            let run = trial.trial_id.strip_prefix("t/h/").unwrap().to_owned();
+            let number = trial.block_id.strip_prefix("t/").unwrap_or("1").to_owned();
+            (run, number)
+        });
+        trials.collect::<BTreeSet<_>>()
+    };
+    for versions in [
+        ["1", "1", "1", "1"],
+        ["1", "2", "1", "2"],
+        ["2", "1", "1", "1"],
+    ] {
+        let lines = runs.iter().zip(versions).map(|((agent, run, _), version)| {
+            let status = if *run == "2" { "failed" } else { "completed" };
+            let run = json!({
+                "harness": "h", "agent": agent, "task": "t", "run": run, "status": status,
+                "harness_version": version,
+            });
+            format!("{run}\n")
+        });
+        assert_eq!(numbers(lines.clone().collect()), expected.clone().into());
+        assert_eq!(numbers(lines.rev().collect()), expected.clone().into());
+    }
+}
+
 /// One run in the format of Halbrand, which failed or was usable.
 fn scored(agent: &str, run: usize, status: &str, score: f64) -> String {
     let run = json!({

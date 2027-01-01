@@ -19,23 +19,31 @@ use crate::estimate::Estimate;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
+    /// It does worse.
     Worse,
+    /// These runs do not settle it.
     CannotTell,
+    /// If it does worse at all, then by less than the accepted loss.
     NoWorse,
+    /// It does better.
     Better,
 }
 
 /// Two versions of one agent, side by side.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
+    /// The old version.
     pub old: Version,
+    /// The new version.
     pub new: Version,
+    /// What was found, or why the two could not be compared.
     pub comparison: Result<Comparison, Unfair>,
 }
 
 /// What a fair comparison found.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Comparison {
+    /// Whether the new version does worse.
     pub results: Results,
     /// Runs without a known result, for the old and the new version.
     pub unknown: [Unknown; 2],
@@ -62,6 +70,7 @@ pub struct Comparison {
 const MOST_ACTIONS: usize = 6;
 
 impl Report {
+    /// Is the new version worse? Only the results count, not how the versions act.
     pub fn answer(&self) -> Answer {
         match &self.comparison {
             Err(_) => Answer::CannotTell,
@@ -176,6 +185,7 @@ impl Answer {
 }
 
 impl Verdict {
+    /// The answer that the verdict stands for.
     pub fn answer(self) -> Answer {
         match self {
             Self::Worse => Answer::Worse,

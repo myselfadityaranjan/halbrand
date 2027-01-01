@@ -21,8 +21,9 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
-  Each number is a mean; the JSON report (--json on the command line) has it for each harness.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of the actions
+  in the first 40 steps. Each number is a mean; the JSON report (--json on the command line) has
+  it for each harness.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 83% to 89% of the time.
@@ -63,8 +64,9 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
-  Each number is a mean; the JSON report (--json on the command line) has it for each harness.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of the actions
+  in the first 40 steps. Each number is a mean; the JSON report (--json on the command line) has
+  it for each harness.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 100% of the time.
@@ -101,8 +103,9 @@ CAN'T TELL. The gap between their scores may change, but these tasks do not sett
 
 - Within and across: how often a classifier says correctly which of two runs of a task is whose,
   if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
-  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of actions.
-  Each number is a mean; the JSON report (--json on the command line) has it for each harness.
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of the actions
+  in the first 40 steps. Each number is a mean; the JSON report (--json on the command line) has
+  it for each harness.
 - If some tasks are related, such as tasks from one repository, the answers are too sure. Name
   their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
 - The harness alone: runs of one agent in two harnesses are told apart 100% of the time.
@@ -147,6 +150,38 @@ in mini. Take out those that the machine or the model's service cut short.
 Nothing was written. To keep these runs as a study, use halbrand import.
 [exit 4]
 
+$ halbrand check small.jsonl --cutoffs 2,3
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. The harness may matter, but these tasks do not settle it.
+  Agents         Harness           Tasks          2 steps  3 steps
+  alpha vs beta  editor, terminal     12  within      75%      75%
+                                          across      50%      50%
+  -> Collect more tasks. If the harness does not matter, about 150 should settle it.
+
+And the differences between their scores?
+
+CAN'T TELL. The gap between their scores may change, but these tasks do not settle it.
+  Agents         Harness   Tasks          Scores     Gap      Change (95%)
+  alpha vs beta  editor       12  0.667 vs 0.667  +0.000            +0.000
+                 terminal         0.667 vs 0.667  +0.000  [-0.542, +0.542]
+
+- Within and across: how often a classifier says correctly which of two runs of a task is whose,
+  if it learned from other tasks in the same harness (within) or in the other (across). 50% is a
+  coin toss. Below 50%, it swaps the two. It sees only the type, order and number of the actions
+  in the first 3 steps. Each number is a mean; the JSON report (--json on the command line) has
+  it for each harness.
+- If some tasks are related, such as tasks from one repository, the answers are too sure. Name
+  their groups then, with `{group}` in the layout of an import or with `group_by` in study.toml.
+- The harness alone: runs of one agent in two harnesses are told apart 88% to 100% of the time.
+
+Nothing was written. To keep these runs as a study, use halbrand import.
+[exit 4]
+
+$ halbrand check small.jsonl --cutoffs 0,5
+! error: cutoffs must be different whole numbers above zero
+[exit 2]
+
 $ halbrand check small.jsonl --agents alpha,gamma
 ! error: no run has the agent 'gamma'; choose among alpha and beta
 [exit 2]
@@ -164,7 +199,11 @@ $ halbrand check small.hb --harnesses shell
 [exit 2]
 
 $ halbrand check small.hb --layout harbor
-! error: --layout and --tools say how to read a folder of traces, but small.hb is a study; leave them out
+! error: --layout, --tools and --cutoffs say how to read a folder of traces, but small.hb is a study; leave them out
+[exit 2]
+
+$ halbrand check small.hb --cutoffs 5
+! error: --layout, --tools and --cutoffs say how to read a folder of traces, but small.hb is a study; leave them out
 [exit 2]
 
 $ halbrand check traces --layout "{agent}/{taks}.json"
@@ -182,4 +221,49 @@ $ halbrand check nothere.hb
 $ halbrand check apart.jsonl --agents alpha --harnesses terminal
 ! error: the agent 'alpha' has no run in the chosen harnesses, only in editor; choose others
 [exit 2]
+
+$ halbrand import tiny.jsonl --out tiny.hb
+Imported 5 tasks into tiny.hb
+
+  Harness   Agent  Traces  Unreadable  Missing
+  editor    alpha       5           0        0
+  editor    beta        5           0        0
+  terminal  alpha       5           0        0
+  terminal  beta        5           0        0
+
+Next: halbrand check tiny.hb
+
+$ halbrand check tiny.hb
+Could the harness explain the differences between these agents?
+
+CAN'T TELL. Too few independent tasks were run by both agents in both harnesses.
+  Agents         Harness           Tasks
+  alpha vs beta  editor, terminal      5
+  -> Run both agents on more tasks in both harnesses. A check takes at least 10, and a NO at
+     least 30.
+
+And the differences between their scores?
+
+CAN'T TELL for 1 comparison (alpha vs beta in editor and terminal). Fewer than 10 tasks have a
+score from both agents in both harnesses.
+[exit 4]
+
+$ halbrand report tiny.hb
+What is known about tiny.hb
+
+  plan   Did every agent run every task? Not run yet.
+  check  Could the harness explain the differences? CAN'T TELL for 1 of 1 comparison. Scores:
+         CAN'T TELL for 1 of 1 comparison.
+  audit  Could any model name the agents? Not run yet.
+  fit    Which model? Not run yet.
+  test   How good is it? Not run yet.
+
+All warnings: --format md. All numbers: --format json.
+
+$ halbrand report tiny.hb --format md
+# Halbrand Study Report (`tiny.hb`)
+- Scope: `research_only` | Seed: `111`
+- Input Snapshot SHA-256: `{sha256}...`
+- Harness check, `alpha` vs `beta`: Too few independent tasks were run by both agents in both harnesses.
+- Scores of `alpha` vs `beta` in `editor` and `terminal`: Fewer than 10 tasks have a score from both agents in both harnesses.
 

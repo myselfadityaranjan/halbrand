@@ -92,7 +92,8 @@ impl Study {
     ) -> Result<CheckReport> {
         self.stop.check()?;
         let mut contents = self.bundle.load()?;
-        let checked = check_contents(&contents, only, &self.stop, progress)?;
+        let is_imported = contents.manifest.imported_with.is_some();
+        let checked = check_contents(&contents, is_imported, only, &self.stop, progress)?;
         let mut report = CheckReport {
             scope: checked.scope,
             found: checked.found,
@@ -128,7 +129,7 @@ pub fn check_traces(
         other => other,
     })?;
     let contents = Contents::in_memory(&import.study_toml, &import::records(&import.trials))?;
-    let checked = check_contents(&contents, only, &options.stop, progress)?;
+    let checked = check_contents(&contents, true, only, &options.stop, progress)?;
     let report = CheckReport {
         scope: checked.scope,
         found: checked.found,
@@ -150,8 +151,10 @@ struct Checked {
     warnings: Vec<String>,
 }
 
+/// In an imported study, repeated runs of a task are in blocks of their own.
 fn check_contents(
     contents: &Contents,
+    is_imported: bool,
     only: &Selection,
     stop: &StopSignal,
     progress: &(dyn Fn(u8) + Sync),
@@ -160,10 +163,16 @@ fn check_contents(
     let recorded = recorded(contents)?;
     only.check(recorded.iter().map(place))?;
     let chosen = recorded.iter().filter(|t| only.has(place(t).0, place(t).1));
-    let (used, kept): (Vec<&Trial>, Vec<&Trial>) = chosen.partition(|t| may_be_seen(contents, t));
+    let (mut used, kept): (Vec<&Trial>, Vec<&Trial>) =
+        chosen.partition(|t| may_be_seen(contents, t));
     if used.is_empty() {
         return Err(Error::NothingToCheck);
     }
+    let results = results::known(contents, used.iter().copied());
+    let (kind, unused_results) = usual_kind(results.values().copied());
+    let score = |trial: &Trial| results.get(trial.id())?.number(kind);
+    let is_missing = |trial: &Trial| trial.plan.reason.as_deref() == Some(import::NO_TRACE);
+    used.retain(|trial| !is_missing(trial) || score(trial).is_some());
     let candidates = contents.study.candidates.iter();
     let mut trials = Trials {
         agents: candidates
@@ -173,22 +182,30 @@ fn check_contents(
         tasks_held_back: held_back(&kept, &used).len(),
         ..as_trials(contents, &used, stop)?
     };
-    let results = results::known(contents, used.iter().copied());
-    let (kind, unused_results) = usual_kind(results.values().copied());
-    for trial in &mut trials.trials {
-        let known = results.get(trial.trial_id.as_str());
-        trial.score = known.and_then(|known| known.number(kind));
+    for (run, trial) in trials.trials.iter_mut().zip(&used) {
+        run.score = score(trial);
+        let task = trial.context.filter(|_| is_imported);
+        run.repeat_of = task.map(|context| context.task_lineage.clone());
+        // Nothing says that a run failed if only its trace is missing.
+        run.completed |= is_missing(trial);
     }
+    let completed = trials.trials.iter().filter(|run| run.completed).count();
     let study = trials.measure().map_err(Error::from)?;
     stop.check()?;
     let used = ids(used.iter().map(|t| t.id()));
-    let incomplete = contents.incomplete.clone().among(&used).warnings();
+    let incomplete = contents.incomplete.clone().among(&used);
+    let explained = incomplete.without_events.len() + incomplete.without_start.len();
+    let incomplete = incomplete.warnings();
     let watch = Watch {
         stop: stop.flag(),
         progress,
     };
     let found = check_watched(study, Effort::default(), watch).map_err(|error| match error {
-        CheckError::NoRuns if !incomplete.is_empty() => Error::NothingUsable(incomplete.join("; ")),
+        CheckError::NoRuns | CheckError::NoneUsable(_)
+            if explained > 0 && 2 * explained >= completed =>
+        {
+            Error::NothingUsable(incomplete.join("; "))
+        }
         error => error.into(),
     })?;
     Ok(Checked {
@@ -196,9 +213,12 @@ fn check_contents(
             true => CheckScope::AllTasks,
             false => CheckScope::DevelopmentTasks,
         },
-        found,
         trials: used,
-        warnings: incomplete.into_iter().chain(unused_results).collect(),
+        warnings: (found.warnings().into_iter())
+            .chain(incomplete)
+            .chain(unused_results)
+            .collect(),
+        found,
     })
 }
 
@@ -253,6 +273,7 @@ pub(crate) fn as_trials(contents: &Contents, used: &[&Trial], stop: &StopSignal)
                 file: "assignments.parquet".to_owned(),
                 problem: e.to_string(),
             })?,
+            repeat_of: None,
             group: trial.group.clone().unwrap_or_default(),
             completed: trial.is_complete(),
             score: None,

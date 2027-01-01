@@ -144,7 +144,7 @@ def test_check_from_the_command_line(tmp_path: Path, capfd: pytest.CaptureFixtur
     study(tmp_path / "open.hb", runs({("A", "X"): READER, ("B", "X"): EDITOR}))
     assert main(["check", str(tmp_path / "no.hb")]) == 0
     shown = capfd.readouterr().out
-    assert "NO. What sets these agents apart holds in both harnesses." in shown
+    assert "NO. What sets them apart in their first 800 ms holds in both harnesses." in shown
     assert "A vs B  X, Y        60  within" in shown
     assert max(map(len, shown.splitlines())) <= 100
     assert main(["check", str(tmp_path / "yes.hb")]) == 3
