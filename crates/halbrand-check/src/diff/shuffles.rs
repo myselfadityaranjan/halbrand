@@ -395,7 +395,11 @@ mod tests {
     #[test]
     fn a_common_action_does_not_drown_a_rare_one() {
         let task = |group: usize| {
-            let common = if group % 2 == 0 { 500.0 } else { -500.0 };
+            let common = if group.is_multiple_of(2) {
+                500.0
+            } else {
+                -500.0
+            };
             let runs = [vec![vec![0.0, 0.0]], vec![vec![common, 0.1]]];
             Rows { group, runs }
         };
@@ -409,7 +413,7 @@ mod tests {
         // goes up or down in whole groups. Each reaches as much as the second one in 2 of 1024 ways.
         let task = |t: usize| {
             let up = |yes: bool| if yes { 1.0 } else { -1.0 };
-            let new = vec![up(t / 10 % 2 == 0), up(t % 10 < 6)];
+            let new = vec![up((t / 10).is_multiple_of(2)), up(t % 10 < 6)];
             let runs = [vec![vec![0.0, 0.0]], vec![new]];
             Rows {
                 group: t / 10,
