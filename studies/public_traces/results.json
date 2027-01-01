@@ -1,0 +1,103 @@
+{
+  "study": "public_real_llm_traces_stress_test",
+  "elapsed_s": 10.77,
+  "archives": [
+    {
+      "id": "swesmith_tool_claude37_250",
+      "dataset": "SWE-bench/SWE-smith-trajectories",
+      "split": "tool",
+      "format": "openai/anthropic messages (tool calls, with tools.toml)",
+      "fetched": 250,
+      "parsed": 250,
+      "unreadable": 0,
+      "parse_rate": 1.0,
+      "error_kinds": {},
+      "sample_error": null,
+      "total_actions": 6308,
+      "other_share": 0.0002,
+      "action_breakdown": {
+        "search": 886,
+        "read": 1519,
+        "edit": 2067,
+        "run": 1702,
+        "test": 133,
+        "other": 1
+      },
+      "top_tools": [
+        [
+          "str_replace_editor",
+          3282
+        ],
+        [
+          "bash",
+          3026
+        ]
+      ],
+      "cli_import_ok": false,
+      "cli_imported_traces": 0,
+      "fetch_elapsed_s": 7.42,
+      "parse_elapsed_s": 1.594
+    },
+    {
+      "id": "swesmith_ticks_claude37_50",
+      "dataset": "SWE-bench/SWE-smith-trajectories",
+      "split": "ticks",
+      "format": "untagged fenced code-block messages (unsupported format baseline)",
+      "fetched": 50,
+      "parsed": 0,
+      "unreadable": 50,
+      "parse_rate": 0.0,
+      "error_kinds": {
+        "TracesError": 50
+      },
+      "sample_error": "no action in it was recognised, so its format may not be supported. Write such runs in the format of Halbrand, which is in docs/import.md",
+      "total_actions": 0,
+      "other_share": 0.0,
+      "action_breakdown": {},
+      "top_tools": [],
+      "cli_import_ok": false,
+      "cli_imported_traces": 0,
+      "fetch_elapsed_s": 1.21,
+      "parse_elapsed_s": 0.156
+    },
+    {
+      "id": "nebius_sweagent_train_50",
+      "dataset": "nebius/SWE-agent-trajectories",
+      "split": "train",
+      "format": "nebius role=ai text transcripts (unsupported format baseline)",
+      "fetched": 50,
+      "parsed": 0,
+      "unreadable": 50,
+      "parse_rate": 0.0,
+      "error_kinds": {
+        "TracesError": 50
+      },
+      "sample_error": "no action in it was recognised, so its format may not be supported. Write such runs in the format of Halbrand, which is in docs/import.md",
+      "total_actions": 0,
+      "other_share": 0.0,
+      "action_breakdown": {},
+      "top_tools": [],
+      "cli_import_ok": false,
+      "cli_imported_traces": 0,
+      "fetch_elapsed_s": 0.32,
+      "parse_elapsed_s": 0.058
+    },
+    {
+      "id": "protocol_harbor_and_otel_genai",
+      "format": "harbor ATIF v1.7 + OTLP GenAI invoke_agent",
+      "fetched": 2,
+      "parsed": 2,
+      "unreadable": 0,
+      "parse_rate": 1.0,
+      "failures": {},
+      "total_actions": 6,
+      "other_share": 0.0,
+      "action_breakdown": {
+        "search": 1,
+        "read": 2,
+        "edit": 1,
+        "test": 2
+      }
+    }
+  ]
+}

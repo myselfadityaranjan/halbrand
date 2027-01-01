@@ -440,3 +440,12 @@ def test_the_sealed_half_opens_once_and_only_as_it_was_sealed(tmp_path: Path) ->
     (out / "results.json").write_text("{}")
     with pytest.raises(SystemExit, match="opened already"):
         analyse.open_sealed(data, out, rehearsal=True)
+
+
+def test_boat_backend_refuses_to_spend_without_go(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run.start(tmp_path, ["pilot"], list(run.MODELS), go=False, backend="boat")
+    out = capsys.readouterr().out
+    assert "boat.dev native Linux x86_64" in out
+    assert "Nothing was started. Add --go" in out
